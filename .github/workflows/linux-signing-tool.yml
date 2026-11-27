@@ -1,0 +1,30 @@
+name: Build local Linux watchOS signing tool
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: oacevedo/xtool
+          ref: c46cd6a323d61f693ebe7354f5dcd91918e21f36
+          persist-credentials: false
+      - name: Build the standalone-watch branch as an AppImage
+        run: |
+          set -euo pipefail
+          docker build --target dev -t jarvis-xtool-build .
+          docker run --rm -v "$PWD:/xtool" -w /xtool jarvis-xtool-build bash Linux/build.sh
+          file Linux/packages/xtool-x86_64.AppImage
+          APPIMAGE_EXTRACT_AND_RUN=1 Linux/packages/xtool-x86_64.AppImage dev sign-watch --help
+          (cd Linux/packages && sha256sum xtool-x86_64.AppImage > SHA256SUMS)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: xtool-watch-linux-x86_64
+          path: |
+            Linux/packages/xtool-x86_64.AppImage
+            Linux/packages/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 2
