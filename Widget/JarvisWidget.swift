@@ -34,11 +34,30 @@ struct WidgetFace: View {
 }
 
 @main
+struct JarvisWidgetBundle: WidgetBundle {
+    var body: some Widget {
+        JarvisWidget()
+        JarvisVoiceControl()
+    }
+}
+
 struct JarvisWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "JarvisVoice", provider: Provider()) { _ in WidgetFace() }
             .configurationDisplayName("Джарвис")
             .description("Открыть голосовой разговор.")
             .supportedFamilies([.accessoryRectangular, .accessoryCircular])
+    }
+}
+
+struct JarvisVoiceControl: ControlWidget {
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: "JarvisVoiceControl") {
+            ControlWidgetButton(action: StartJarvisIntent()) {
+                Label("Спросить Джарвиса", systemImage: "mic.fill")
+            }
+        }
+        .displayName("Джарвис")
+        .description("Начать голосовой разговор.")
     }
 }

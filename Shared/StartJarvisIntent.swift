@@ -10,9 +10,21 @@ import Combine
     func consume() { pending = false }
 }
 
-struct StartJarvisIntent: AppIntent {
+enum JarvisDestination: String, AppEnum {
+    case conversation
+
+    static let typeDisplayRepresentation: TypeDisplayRepresentation = "Экран"
+    static let caseDisplayRepresentations: [JarvisDestination: DisplayRepresentation] = [
+        .conversation: "Разговор"
+    ]
+}
+
+struct StartJarvisIntent: OpenIntent {
     static var title: LocalizedStringResource = "Начать разговор"
     static var openAppWhenRun: Bool = true
+
+    @Parameter(title: "Экран", default: .conversation)
+    var target: JarvisDestination
 
     @MainActor func perform() async throws -> some IntentResult {
         LaunchRequests.shared.request()
