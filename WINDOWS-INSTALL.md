@@ -39,35 +39,48 @@ py -3.12 tools\configure_device.py "$env:USERPROFILE\Downloads\Jarvis-watchOS-de
 
 ## 3. Подписать приложение и виджет на своём ПК
 
-Авторы проверяли Ubuntu с WSL и обычную Ubuntu 24.04. Если WSL2 не запускается, отдельная локальная виртуальная машина Ubuntu x86_64 с Docker Engine — возможный вариант. Этот вариант требует отдельной проверки. USB остаётся подключённым к Windows. [Ubuntu](https://ubuntu.com/download/desktop) · [Docker Engine для Ubuntu](https://docs.docker.com/engine/install/ubuntu/)
+Для подписи подойдёт локальная Ubuntu x86_64. Windows продолжает работать с iPhone по USB. В разделе GitHub Actions найдите успешный запуск **Build local Linux watchOS signing tool**. Скачайте артефакт `xtool-watch-linux-x86_64`. В нём лежат инструмент и файл контрольной суммы. При необходимости запустите workflow в своём публичном форке. Он собирает инструмент из закреплённой версии исходников. [Сборки инструмента](https://github.com/zong1235585/jarvis-watch/actions/workflows/linux-signing-tool.yml) · [Исходный код инструмента](https://github.com/oacevedo/xtool/tree/c46cd6a323d61f693ebe7354f5dcd91918e21f36)
 
-Следующий пример для терминала Ubuntu использует Dockerfile автора, чтобы собрать нужную ветку вместе с зависимостями. Для выполнения команд нужен работающий Docker Engine с доступом из текущего терминала. Скопируйте только `Jarvis-personal.zip` и `device.json` с Windows в личную папку `~/jarvis-sign` в Ubuntu. Распакуйте архив на файловой системе Linux, чтобы сохранить права исполняемых файлов.
+На своей Ubuntu скопируйте скачанный ZIP в пустой личный каталог. Команды требуют `zip` и `unzip` (в Ubuntu их можно установить через `sudo apt install zip unzip`). Выполните команды в этом каталоге. Продолжайте после успешной проверки контрольной суммы.
 
 ```bash
-mkdir -p -m 700 ~/jarvis-sign
-git clone --branch feat/experimental-watchos https://github.com/oacevedo/xtool.git ~/xtool-watch
-git -C ~/xtool-watch checkout --detach c46cd6a323d61f693ebe7354f5dcd91918e21f36
-docker build --target xtool -t jarvis-xtool ~/xtool-watch
-docker run --rm jarvis-xtool xtool dev sign-watch --help
+unzip -q xtool-watch-linux-x86_64.zip
+sha256sum --check SHA256SUMS
+chmod 700 xtool-x86_64.AppImage
+./xtool-x86_64.AppImage --appimage-extract >/dev/null
+install -d -m 700 ~/.local/opt/jarvis-xtool
+cp -a squashfs-root/. ~/.local/opt/jarvis-xtool/
+~/.local/opt/jarvis-xtool/AppRun dev sign-watch --help
 ```
 
-Для бесплатного Apple Account при первом входе на сайте Apple Developer примите соглашение. В команде `xtool auth` выберите режим `Password` и свою Personal Team. Вход, подтверждение двухфакторной аутентификации и подпись выполняются в локальном терминале. Именованный том Docker сохраняет данные авторизации между запусками. [Учётная запись Apple Developer](https://developer.apple.com/help/account/basics/about-your-developer-account/) · [Инструкция по подписи и настройке SDK](https://github.com/oacevedo/xtool/blob/c46cd6a323d61f693ebe7354f5dcd91918e21f36/Documentation/xtool.docc/WatchOS.md)
+После **OK** у контрольной суммы и появления справки создайте на Ubuntu личный каталог командой `mkdir -p -m 700 ~/jarvis-sign`. Скопируйте туда с Windows `Jarvis-personal.zip` и `device.json`. Распаковка приложения на файловой системе Linux сохранит права исполняемых файлов.
+
+Зарегистрируйте бесплатную учётную запись на сайте Apple Developer и примите соглашение. В локальном терминале запустите `xtool auth` командой ниже, выберите режим **Password** и свою **Personal Team**. Ввод пароля, двухфакторное подтверждение и подпись выполняются в этой локальной среде. Сохраните Ubuntu и её домашний каталог для продления профиля. [Условия бесплатной учётной записи Apple](https://developer.apple.com/help/account/basics/about-your-developer-account/) · [Инструкция автора инструмента](https://github.com/oacevedo/xtool/blob/c46cd6a323d61f693ebe7354f5dcd91918e21f36/Documentation/xtool.docc/WatchOS.md)
 
 ```bash
 cd ~/jarvis-sign
-mkdir Payload
-unzip -q Jarvis-personal.zip 'Jarvis Watch App.app/*' -d Payload
-docker run --rm -it -v jarvis-xtool-home:/root jarvis-xtool xtool auth
-docker run --rm -it -v jarvis-xtool-home:/root -v "$PWD:/work" jarvis-xtool \
-  xtool dev sign-watch '/work/Payload/Jarvis Watch App.app' --device-info /work/device.json
+xtool="$HOME/.local/opt/jarvis-xtool/AppRun"
+"$xtool" auth
 ```
 
-Дождитесь сообщения об успешной подписи. При конфликте сертификата инструмент остановится и сохранит действующий сертификат. Если xtool запросит SDK, используйте руководство автора и официальный образ Xcode с сайта Apple. Упакуйте подписанные файлы из того же каталога после проверки обоих профилей. Для команд упаковки нужны `zip` и `unzip`.
+После входа выполните команды ниже. Каждый запуск создаёт новую рабочую копию, чтобы можно было повторить подпись после истечения профиля. При конфликте с имеющимся сертификатом инструмент остановится и сохранит действующий сертификат.
 
 ```bash
-test -s 'Payload/Jarvis Watch App.app/embedded.mobileprovision' &&
-  test -s 'Payload/Jarvis Watch App.app/PlugIns/Jarvis Widget.appex/embedded.mobileprovision' &&
+(
+  set -eu
+  umask 077
+  cd ~/jarvis-sign
+  signing_dir=$(mktemp -d "$PWD/sign.XXXXXXXX")
+  mkdir "$signing_dir/Payload"
+  unzip -q Jarvis-personal.zip 'Jarvis Watch App.app/*' -d "$signing_dir/Payload"
+  app="$signing_dir/Payload/Jarvis Watch App.app"
+  "$HOME/.local/opt/jarvis-xtool/AppRun" dev sign-watch "$app" --device-info "$PWD/device.json"
+  test -s "$app/embedded.mobileprovision"
+  test -s "$app/PlugIns/Jarvis Widget.appex/embedded.mobileprovision"
+  cd "$signing_dir"
   zip -qry Jarvis-signed.ipa Payload
+  echo "Подписанный файл: $PWD/Jarvis-signed.ipa"
+)
 ```
 
 ## 4. Установить и проверить на часах
