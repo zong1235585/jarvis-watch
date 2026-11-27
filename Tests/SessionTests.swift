@@ -1,0 +1,340 @@
+import XCTest
+@testable import JarvisWatch
+
+@MainActor private final class ManualClock: SessionClock {
+    private(set) var now = 0.0
+    private var sleepers: [UUID: (TimeInterval, CheckedContinuation<Void, Error>)] = [:]
+
+    func sleep(until deadline: TimeInterval) async throws {
+        try Task.checkCancellation()
+        guard deadline > now else { return }
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { sleepers[id] = (deadline, $0) }
+        } onCancel: {
+            Task { @MainActor in
+                self.sleepers.removeValue(forKey: id)?.1.resume(throwing: CancellationError())
+            }
+        }
+    }
+
+    func advance(by seconds: TimeInterval) {
+        now += seconds
+        for id in sleepers.compactMap({ $0.value.0 <= now ? $0.key : nil }) {
+            sleepers.removeValue(forKey: id)?.1.resume()
+        }
+    }
+}
+
+@MainActor private final class TestAudio: AudioCapturing {
+    var handle: (@MainActor (CaptureEvent) -> Void)?
+    var windows: [Double] = []
+    var starts = 0
+    var stops = 0
+    var manualFinishes = 0
+
+    func start(onEvent: @escaping @MainActor (CaptureEvent) -> Void) async throws {
+        starts += 1
+        handle = onEvent
+    }
+    func listen(tuning: Tuning, window: TimeInterval) { windows.append(window) }
+    func finishRecording() { manualFinishes += 1 }
+    func stop() { stops += 1 }
+}
+
+@MainActor private final class TestSpeaker: Speaking {
+    var lines: [String] = []
+    var hold = false
+    private var waiting: CheckedContinuation<Void, Never>?
+
+    func speak(_ text: String, rate: Float) async {
+        lines.append(text)
+        if hold { await withCheckedContinuation { waiting = $0 } }
+    }
+    func stop() {
+        let continuation = waiting
+        waiting = nil
+        continuation?.resume()
+    }
+}
+
+@MainActor private final class TestCues: CuePlaying {
+    var tones: [SessionTone] = []
+    var haptics: [SessionHaptic] = []
+    func play(_ tone: SessionTone) async { tones.append(tone) }
+    func haptic(_ signal: SessionHaptic) { haptics.append(signal) }
+    func stop() {}
+}
+
+@MainActor private final class TestAPI: VoiceAPIClient {
+    var reply: VoiceReply?
+    var requests: [(UUID, Int)] = []
+    var cancelled = false
+    var pending: CheckedContinuation<VoiceReply, Error>?
+    func upload(file: URL, sessionID: UUID, turn: Int) async throws -> VoiceReply {
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+        requests.append((sessionID, turn))
+        if let reply { return reply }
+        return try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            return try await withCheckedThrowingContinuation { pending = $0 }
+        } onCancel: {
+            Task { @MainActor in
+                self.cancelled = true
+                self.pending?.resume(throwing: CancellationError())
+                self.pending = nil
+            }
+        }
+    }
+    func health() async throws -> String { "connected" }
+}
+
+@MainActor private final class Harness {
+    let audio = TestAudio()
+    let clock = ManualClock()
+    let speaker = TestSpeaker()
+    let cues = TestCues()
+    let api = TestAPI()
+    var tuning = Tuning()
+    let controller: SessionController
+    init() {
+        controller = SessionController(audio: audio, speaker: speaker, cues: cues, api: api, clock: clock)
+        tuning.cueToRecordDelay = 0
+        tuning.tail = 0
+    }
+    func open() async {
+        controller.start(tuning: tuning)
+        await until { self.controller.state == .waitingSpeech }
+    }
+    @discardableResult func utterance() throws -> URL {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try Data([1, 2]).write(to: file)
+        audio.handle?(.speechStarted)
+        audio.handle?(.speechEnded(file))
+        return file
+    }
+    func response(_ status: String, speech: String, listen: Bool) throws {
+        let json: [String: Any] = ["status": status, "transcript": "фраза", "speech": speech,
+                                   "listen": listen, "timings": ["stt_ms": 5, "llm_ms": 12]]
+        api.reply = try JSONDecoder().decode(VoiceReply.self, from: JSONSerialization.data(withJSONObject: json))
+    }
+}
+
+@MainActor private func until(file: StaticString = #filePath, line: UInt = #line,
+                              _ condition: @MainActor () -> Bool) async {
+    let deadline = ProcessInfo.processInfo.systemUptime + 3
+    while !condition() {
+        guard ProcessInfo.processInfo.systemUptime < deadline else {
+            XCTFail("Timed out waiting for state", file: file, line: line)
+            return
+        }
+        try? await Task.sleep(nanoseconds: 1_000_000)
+    }
+}
+
+final class SessionTests: XCTestCase {
+    @MainActor func testCancelledQueuedStartAndUploadHaveNoSideEffects() async throws {
+        let h = Harness()
+        h.controller.start(tuning: h.tuning)
+        h.controller.interrupt()
+        await h.open()
+        XCTAssertEqual(h.audio.starts, 1)
+        let file = try h.utterance()
+        h.controller.tap(tuning: h.tuning)
+        await until { h.controller.state == .idle }
+        XCTAssertTrue(h.api.requests.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    }
+
+    @MainActor func testEmptyReplySpeechWaitsForInterruptedFillerTailBeforeListening() async throws {
+        let h = Harness()
+        h.tuning.tail = 0.4
+        await h.open()
+        h.speaker.hold = true
+        try h.utterance()
+        await until { h.api.pending != nil }
+        h.clock.advance(by: h.tuning.fillerAfter)
+        await until { h.speaker.lines == ["Секунду"] }
+        h.api.pending?.resume(returning: VoiceReply(status: "ok", listen: true))
+        h.api.pending = nil
+        await until { h.controller.state == .speaking }
+        XCTAssertEqual(h.audio.windows.count, 1)
+        h.clock.advance(by: h.tuning.tail)
+        await until { h.controller.turn == 2 }
+        h.controller.interrupt()
+    }
+
+    @MainActor func testFollowUpUsesSameEngineAndSessionWithIncrementedTurn() async throws {
+        let h = Harness()
+        try h.response("ok", speech: "Ответ", listen: true)
+        await h.open()
+        let first = try h.utterance()
+        await until { h.controller.state == .waitingSpeech && h.controller.turn == 2 }
+        XCTAssertEqual(h.audio.windows, [12, 10])
+        XCTAssertEqual(h.audio.starts, 1)
+        XCTAssertEqual(h.speaker.lines, ["Ответ"])
+        XCTAssertEqual(h.controller.transcript, "фраза")
+        XCTAssertEqual(h.controller.timeline.serverTimings?.stt_ms, 5)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: first.path))
+        try h.response("ok", speech: "Второй ответ", listen: false)
+        try h.utterance()
+        await until { h.controller.state == .idle }
+        XCTAssertEqual(h.api.requests.map { $0.1 }, [1, 2])
+        XCTAssertEqual(Set(h.api.requests.map { $0.0 }).count, 1)
+        XCTAssertEqual(h.audio.stops, 1)
+        XCTAssertEqual(h.speaker.lines, ["Ответ", "Второй ответ"])
+        let names = h.controller.timeline.entries.map { $0.name }
+        for name in ["cue_played", "speech_started", "speech_ended", "upload_started",
+                     "upload_finished", "tts_started", "tts_finished"] {
+            XCTAssertTrue(names.contains(name))
+        }
+    }
+
+    @MainActor func testEmptyAndEndOverrideListen() async throws {
+        for status in ["end", "empty"] {
+            let h = Harness()
+            try h.response(status, speech: "Пока.", listen: true)
+            await h.open()
+            try h.utterance()
+            await until { h.controller.state == .idle }
+            XCTAssertEqual(h.audio.windows.count, 1)
+            XCTAssertEqual(h.speaker.lines, status == "end" ? ["Пока."] : [])
+            XCTAssertEqual(h.cues.tones.last, status == "end" ? .end : .quietEnd)
+        }
+    }
+
+    @MainActor func testServerErrorSpeaksGivenTextAndAllowsNewSession() async throws {
+        let h = Harness()
+        try h.response("error", speech: "Ошибка сервера", listen: true)
+        await h.open()
+        try h.utterance()
+        await until { h.controller.state == .idle }
+        XCTAssertEqual(h.controller.lastError, "Ошибка сервера")
+        XCTAssertEqual(h.speaker.lines, ["Ошибка сервера"])
+        XCTAssertTrue(h.cues.haptics.contains(.failure))
+        await h.open()
+        XCTAssertTrue(h.controller.lastError.isEmpty)
+        try h.response("error", speech: "", listen: false)
+        try h.utterance()
+        await until { h.controller.state == .idle }
+        XCTAssertEqual(h.speaker.lines.last, "Что-то пошло не так")
+        XCTAssertEqual(Set(h.api.requests.map { $0.0 }).count, 2)
+    }
+
+    @MainActor func testSilentInitialWindowDoesNotUpload() async {
+        let h = Harness()
+        await h.open()
+        h.clock.advance(by: h.tuning.initialWait)
+        await until { h.controller.state == .idle }
+        XCTAssertTrue(h.api.requests.isEmpty)
+        XCTAssertTrue(h.speaker.lines.isEmpty)
+        XCTAssertEqual(h.cues.tones.last, .missed)
+    }
+
+    @MainActor func testSilentFollowUpEndsQuietlyWithoutSecondUpload() async throws {
+        let h = Harness()
+        try h.response("ok", speech: "", listen: true)
+        await h.open()
+        try h.utterance()
+        await until { h.controller.turn == 2 }
+        h.audio.handle?(.noSpeechTimeout)
+        await until { h.controller.state == .idle }
+        XCTAssertEqual(h.api.requests.count, 1)
+        XCTAssertEqual(h.cues.tones.last, .quietEnd)
+    }
+
+    @MainActor func testNoiseDoesNotExtendOriginalWindow() async {
+        let h = Harness()
+        await h.open()
+        h.clock.advance(by: 11)
+        h.audio.handle?(.speechStarted)
+        h.audio.handle?(.noiseOnly)
+        XCTAssertEqual(h.controller.state, .waitingSpeech)
+        h.clock.advance(by: 1)
+        await until { h.controller.state == .idle }
+        XCTAssertEqual(h.audio.windows.count, 1)
+        XCTAssertTrue(h.api.requests.isEmpty)
+    }
+
+    @MainActor func testTapCancelsPendingUploadAndDeletesFile() async throws {
+        let h = Harness()
+        await h.open()
+        let file = try h.utterance()
+        await until { h.api.requests.count == 1 }
+        h.controller.tap(tuning: h.tuning)
+        await until { h.controller.state == .idle && h.api.cancelled }
+        XCTAssertTrue(h.speaker.lines.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    }
+
+    @MainActor func testRecordingTapAndMaximumSessionWithNoMoreAudioFrames() async {
+        let h = Harness()
+        await h.open()
+        h.audio.handle?(.speechStarted)
+        h.controller.tap(tuning: h.tuning)
+        XCTAssertEqual(h.audio.manualFinishes, 1)
+        h.clock.advance(by: h.tuning.maxSession)
+        await until { h.controller.state == .idle }
+        XCTAssertEqual(h.audio.stops, 1)
+        XCTAssertTrue(h.api.requests.isEmpty)
+    }
+
+    @MainActor func testInterruptionAndLateEventFromPreviousSession() async throws {
+        let h = Harness()
+        await h.open()
+        let stale = h.audio.handle
+        h.audio.handle?(.interrupted)
+        XCTAssertEqual(h.controller.state, .idle)
+        await h.open()
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try Data().write(to: file)
+        stale?(.interrupted)
+        stale?(.speechEnded(file))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        XCTAssertEqual(h.controller.state, .waitingSpeech)
+        h.controller.interrupt()
+    }
+
+    @MainActor func testProcessingFeedbackRunsOnceAndTimeoutCancelsRequest() async throws {
+        let h = Harness()
+        await h.open()
+        try h.utterance()
+        await until { !h.api.requests.isEmpty }
+        h.clock.advance(by: 7)
+        await until { h.speaker.lines == ["Секунду"] && h.cues.tones.contains(.tick) }
+        XCTAssertGreaterThan(h.cues.haptics.filter { $0 == .click }.count, 1)
+        h.clock.advance(by: 23)
+        await until { h.controller.state == .idle && h.api.cancelled }
+        XCTAssertEqual(h.speaker.lines, ["Секунду", "Сервер не ответил"])
+    }
+
+    @MainActor func testSpeakingTapStopsSpeechAndPreventsFollowUp() async throws {
+        let h = Harness()
+        try h.response("ok", speech: "Длинный ответ", listen: true)
+        await h.open()
+        h.speaker.hold = true
+        try h.utterance()
+        await until { h.speaker.lines.count == 1 }
+        XCTAssertEqual(h.controller.state, .speaking)
+        h.controller.tap(tuning: h.tuning)
+        await until { h.controller.state == .idle }
+        XCTAssertEqual(h.controller.turn, 1)
+    }
+
+    @MainActor func testTailStartsAfterSpeechCompletion() async throws {
+        let h = Harness()
+        h.tuning.tail = 0.4
+        try h.response("ok", speech: "Ответ", listen: true)
+        await h.open()
+        h.speaker.hold = true
+        try h.utterance()
+        await until { h.speaker.lines.count == 1 }
+        h.clock.advance(by: 2)
+        XCTAssertEqual(h.audio.windows.count, 1)
+        h.speaker.stop()
+        await until { h.controller.timeline.entries.last?.name == "tts_finished" }
+        h.clock.advance(by: 0.4)
+        await until { h.controller.turn == 2 }
+        h.controller.interrupt()
+    }
+}

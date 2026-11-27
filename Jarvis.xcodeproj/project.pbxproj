@@ -1,0 +1,754 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 56;
+	objects = {
+		0A167E0653B1475DC2BA087A = {
+			isa = PBXBuildFile;
+			fileRef = B4CD56B1A8F8B32CB916F708;
+		};
+		187C7DC03BACF882A7D96590 = {
+			isa = PBXBuildFile;
+			fileRef = D07C57432EA9B2ADC7F7BF79;
+		};
+		246C708573A7AC75F87366A0 = {
+			isa = PBXBuildFile;
+			fileRef = EBCD14E29271B5B511180F49;
+		};
+		27AE9AA2E77DE8231FF47D02 = {
+			isa = PBXBuildFile;
+			fileRef = 60512ECEB7ED5429204CF9C9;
+		};
+		3537AB03EE51C0C58F8B6663 = {
+			isa = PBXBuildFile;
+			fileRef = B6E8C49D42F8B474DFF1B6CD;
+		};
+		3CEC5E799FEE4C72B9B200F0 = {
+			isa = PBXBuildFile;
+			fileRef = 500BA0E76701C12702228708;
+		};
+		43FA2FD0A5A11240E43E60E0 = {
+			isa = PBXBuildFile;
+			fileRef = 76D2BA98873CAFF0B8F9C3EE;
+		};
+		48B50B98939F8D702130F146 = {
+			isa = PBXBuildFile;
+			fileRef = D5CC2FE23116C5342D9489AC;
+		};
+		7970296943FF7E49A8C05486 = {
+			isa = PBXBuildFile;
+			fileRef = 23E3C5AA79EC48ABB00A7FAD;
+		};
+		7BEEF6A368F62B285CCDEFCB = {
+			isa = PBXBuildFile;
+			fileRef = 500BA0E76701C12702228708;
+		};
+		8CB40375EF408F7AE4BBA18D = {
+			isa = PBXBuildFile;
+			fileRef = 2F2B77E140DBF0444C1935E4;
+		};
+		8EF983CF45CECDDCD93ACAF2 = {
+			isa = PBXBuildFile;
+			fileRef = 5E2473428C828B1B0C0B8FA8;
+		};
+		A72653C785557A428C737A15 = {
+			isa = PBXBuildFile;
+			fileRef = FA6D12FC15A4E62C235A428A;
+		};
+		AC003C716FE2F17BD25732D6 = {
+			isa = PBXBuildFile;
+			fileRef = A2A5F120FBECDC94B2DB106E;
+		};
+		BA029D7D2E8BCEF13AFA7205 = {
+			isa = PBXBuildFile;
+			fileRef = 295622EDA7F55CD33F497316;
+			settings = {
+				ATTRIBUTES = (
+					CodeSignOnCopy,
+					RemoveHeadersOnCopy,
+				);
+			};
+		};
+		BF0501539918495EB2083E6E = {
+			isa = PBXBuildFile;
+			fileRef = D4143762A69DF233B5BD182B;
+		};
+		C336D8AEF95E96A80D1C2914 = {
+			isa = PBXBuildFile;
+			fileRef = 5A6F719CFC803B383DE18E0E;
+		};
+		C6E3150095DA9D60AF7A3D1F = {
+			isa = PBXBuildFile;
+			fileRef = 978E7591D6E33ABBD73B17D0;
+		};
+		C90346D5B2CB299056B478D6 = {
+			isa = PBXBuildFile;
+			fileRef = 890A027F948DE611E30A4F66;
+		};
+		CFEB87028B7EBC86B7EED4EB = {
+			isa = PBXBuildFile;
+			fileRef = 654E244CC7429F3817B3D0DF;
+		};
+		D196A88075D71453CE5BC9D1 = {
+			isa = PBXBuildFile;
+			fileRef = 3480191355680EB34C2E7677;
+		};
+		DEBDA46369D85E61793E2D25 = {
+			isa = PBXBuildFile;
+			fileRef = 9B893367EA16C6E6CCB970E3;
+		};
+		E28AA9B4720C80FCE6A582AC = {
+			isa = PBXBuildFile;
+			fileRef = 57B81A3B5CE097FA31A321A2;
+		};
+		FE7F441E81772C0E3E2D300B = {
+			isa = PBXBuildFile;
+			fileRef = 109BA479F392AECE33E0060A;
+		};
+		7002C155409974A76A7D6A69 = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 244210E48437B6556980A702;
+			proxyType = 1;
+			remoteGlobalIDString = 5CDF6D0A7444843E8597B654;
+			remoteInfo = "Jarvis Widget";
+		};
+		72663A95FBB573AACB6225AB = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 244210E48437B6556980A702;
+			proxyType = 1;
+			remoteGlobalIDString = D004E6AACFBF68AC98797E1E;
+			remoteInfo = "Jarvis Watch App";
+		};
+		B72059E81C5009070B100B45 = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				BA029D7D2E8BCEF13AFA7205,
+			);
+			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		109BA479F392AECE33E0060A = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = DetectorTests.swift;
+			sourceTree = "<group>";
+		};
+		23E3C5AA79EC48ABB00A7FAD = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = RuntimeSupport.swift;
+			sourceTree = "<group>";
+		};
+		295622EDA7F55CD33F497316 = {
+			isa = PBXFileReference;
+			explicitFileType = "wrapper.app-extension";
+			includeInIndex = 0;
+			path = "Jarvis Widget.appex";
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		2F2B77E140DBF0444C1935E4 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = AudioCapture.swift;
+			sourceTree = "<group>";
+		};
+		3480191355680EB34C2E7677 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = Speaker.swift;
+			sourceTree = "<group>";
+		};
+		4DA5F2FD7BC2F11672282410 = {
+			isa = PBXFileReference;
+			lastKnownFileType = net.daringfireball.markdown;
+			path = TESTING.md;
+			sourceTree = "<group>";
+		};
+		4F3430205157BAE48D1786FC = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.yaml;
+			path = project.yml;
+			sourceTree = "<group>";
+		};
+		500BA0E76701C12702228708 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = StartJarvisIntent.swift;
+			sourceTree = "<group>";
+		};
+		57B81A3B5CE097FA31A321A2 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = CuePlayer.swift;
+			sourceTree = "<group>";
+		};
+		5A6F719CFC803B383DE18E0E = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = JarvisApp.swift;
+			sourceTree = "<group>";
+		};
+		5AC3B1C3041B462ED9D046DB = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.cfbundle;
+			includeInIndex = 0;
+			path = "Jarvis Watch Tests.xctest";
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		5E2473428C828B1B0C0B8FA8 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = Config.swift;
+			sourceTree = "<group>";
+		};
+		60512ECEB7ED5429204CF9C9 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = SessionProtocols.swift;
+			sourceTree = "<group>";
+		};
+		654E244CC7429F3817B3D0DF = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = VoiceActivityDetector.swift;
+			sourceTree = "<group>";
+		};
+		6AE27F664CD0832AD1AAA396 = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.plist.xml;
+			path = Info.plist;
+			sourceTree = "<group>";
+		};
+		6B0704ABEA66C95B0CB73099 = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.application;
+			includeInIndex = 0;
+			path = "Jarvis Watch App.app";
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		76D2BA98873CAFF0B8F9C3EE = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = SessionTests.swift;
+			sourceTree = "<group>";
+		};
+		890A027F948DE611E30A4F66 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = Models.swift;
+			sourceTree = "<group>";
+		};
+		8B95E9D17209CF00D4DE3718 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = Secrets.example.swift;
+			sourceTree = "<group>";
+		};
+		978E7591D6E33ABBD73B17D0 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = SessionController.swift;
+			sourceTree = "<group>";
+		};
+		9B893367EA16C6E6CCB970E3 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = VoiceDial.swift;
+			sourceTree = "<group>";
+		};
+		A2A5F120FBECDC94B2DB106E = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = JarvisWidget.swift;
+			sourceTree = "<group>";
+		};
+		B1E9993FC291704C083E60B5 = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.plist.xml;
+			path = Widget.plist;
+			sourceTree = "<group>";
+		};
+		B335630551682C19A781AFEB = {
+			isa = PBXFileReference;
+			lastKnownFileType = net.daringfireball.markdown;
+			path = README.md;
+			sourceTree = "<group>";
+		};
+		B4CD56B1A8F8B32CB916F708 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = ContentView.swift;
+			sourceTree = "<group>";
+		};
+		B6E8C49D42F8B474DFF1B6CD = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = Tuning.swift;
+			sourceTree = "<group>";
+		};
+		D07C57432EA9B2ADC7F7BF79 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = DebugTimeline.swift;
+			sourceTree = "<group>";
+		};
+		D4143762A69DF233B5BD182B = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = VoiceAPI.swift;
+			sourceTree = "<group>";
+		};
+		D5CC2FE23116C5342D9489AC = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = Secrets.swift;
+			sourceTree = "<group>";
+		};
+		EBCD14E29271B5B511180F49 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = AudioTests.swift;
+			sourceTree = "<group>";
+		};
+		F913940C58E8744A2AF1C68B = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = Package.swift;
+			sourceTree = "<group>";
+		};
+		FA6D12FC15A4E62C235A428A = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = VoiceAPITests.swift;
+			sourceTree = "<group>";
+		};
+		0BC700CF0CFC961852131873 = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		8A977C3FDAFB499157AC48FF = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AEE4F365309FF1F078D0F4CE = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		0A3E27B8CA818264D75C8D81 = {
+			isa = PBXGroup;
+			children = (
+				6B0704ABEA66C95B0CB73099,
+				295622EDA7F55CD33F497316,
+				5AC3B1C3041B462ED9D046DB,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		7DD7A28C2FF9E308ABC831E0 = {
+			isa = PBXGroup;
+			children = (
+				A2A5F120FBECDC94B2DB106E,
+			);
+			path = Widget;
+			sourceTree = "<group>";
+		};
+		87E89ABB4C1C551FE08D355D = {
+			isa = PBXGroup;
+			children = (
+				6AE27F664CD0832AD1AAA396,
+				8B95E9D17209CF00D4DE3718,
+				B1E9993FC291704C083E60B5,
+			);
+			path = Config;
+			sourceTree = "<group>";
+		};
+		A71E757324467CCFE2AE90F4 = {
+			isa = PBXGroup;
+			children = (
+				2F2B77E140DBF0444C1935E4,
+				5E2473428C828B1B0C0B8FA8,
+				B4CD56B1A8F8B32CB916F708,
+				57B81A3B5CE097FA31A321A2,
+				D07C57432EA9B2ADC7F7BF79,
+				5A6F719CFC803B383DE18E0E,
+				890A027F948DE611E30A4F66,
+				23E3C5AA79EC48ABB00A7FAD,
+				D5CC2FE23116C5342D9489AC,
+				978E7591D6E33ABBD73B17D0,
+				60512ECEB7ED5429204CF9C9,
+				3480191355680EB34C2E7677,
+				B6E8C49D42F8B474DFF1B6CD,
+				654E244CC7429F3817B3D0DF,
+				D4143762A69DF233B5BD182B,
+				9B893367EA16C6E6CCB970E3,
+			);
+			path = Watch;
+			sourceTree = "<group>";
+		};
+		E3C4B39D6D5013477C98CD58 = {
+			isa = PBXGroup;
+			children = (
+				500BA0E76701C12702228708,
+			);
+			path = Shared;
+			sourceTree = "<group>";
+		};
+		E57B07A40AA60B9F7E9A5A98 = {
+			isa = PBXGroup;
+			children = (
+				87E89ABB4C1C551FE08D355D,
+				E3C4B39D6D5013477C98CD58,
+				E5C9D7030BADA2FE792AD7E4,
+				A71E757324467CCFE2AE90F4,
+				7DD7A28C2FF9E308ABC831E0,
+				F913940C58E8744A2AF1C68B,
+				4F3430205157BAE48D1786FC,
+				B335630551682C19A781AFEB,
+				4DA5F2FD7BC2F11672282410,
+				0A3E27B8CA818264D75C8D81,
+			);
+			sourceTree = "<group>";
+		};
+		E5C9D7030BADA2FE792AD7E4 = {
+			isa = PBXGroup;
+			children = (
+				EBCD14E29271B5B511180F49,
+				109BA479F392AECE33E0060A,
+				76D2BA98873CAFF0B8F9C3EE,
+				FA6D12FC15A4E62C235A428A,
+			);
+			path = Tests;
+			sourceTree = "<group>";
+		};
+		5CDF6D0A7444843E8597B654 = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 56A1126895283EB8450622CC;
+			buildPhases = (
+				F99DCC81D2E35240E2C4F2E1,
+				AEE4F365309FF1F078D0F4CE,
+				7DFDCE853A7833CA4A8A602B,
+			);
+			buildRules = ();
+			dependencies = ();
+			name = "Jarvis Widget";
+			packageProductDependencies = ();
+			productName = "Jarvis Widget";
+			productReference = 295622EDA7F55CD33F497316;
+			productType = "com.apple.product-type.app-extension";
+		};
+		7FF1116D316B05306F32B245 = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = AAC98FED03D2D39758DBE611;
+			buildPhases = (
+				A709815C6E2215DB8CE75BC0,
+				8A977C3FDAFB499157AC48FF,
+				1C60369D7E64931C967AB4C6,
+			);
+			buildRules = ();
+			dependencies = (
+				8195E7DC828A9C7B4B6406E6,
+			);
+			name = "Jarvis Watch Tests";
+			packageProductDependencies = ();
+			productName = "Jarvis Watch Tests";
+			productReference = 5AC3B1C3041B462ED9D046DB;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		D004E6AACFBF68AC98797E1E = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F3BFDFAE2436E1A108C36AC8;
+			buildPhases = (
+				C748B7605A1EC8049E1619E5,
+				0BC700CF0CFC961852131873,
+				F75C9D4A1EEED71B13EBB1B3,
+				B72059E81C5009070B100B45,
+			);
+			buildRules = ();
+			dependencies = (
+				1FCCBD816060D0BBD18EB4BF,
+			);
+			name = "Jarvis Watch App";
+			packageProductDependencies = ();
+			productName = "Jarvis Watch App";
+			productReference = 6B0704ABEA66C95B0CB73099;
+			productType = "com.apple.product-type.application";
+		};
+		244210E48437B6556980A702 = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					D004E6AACFBF68AC98797E1E = {
+						CreatedOnToolsVersion = 16.0;
+					};
+					5CDF6D0A7444843E8597B654 = {
+						CreatedOnToolsVersion = 16.0;
+					};
+					7FF1116D316B05306F32B245 = {
+						TestTargetID = D004E6AACFBF68AC98797E1E;
+						CreatedOnToolsVersion = 16.0;
+					};
+				};
+			};
+			buildConfigurationList = 9C6F15689B11ACC7E0EBAB33;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = ru;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				ru,
+				Base,
+			);
+			mainGroup = E57B07A40AA60B9F7E9A5A98;
+			packageReferences = ();
+			productRefGroup = 0A3E27B8CA818264D75C8D81;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				D004E6AACFBF68AC98797E1E,
+				5CDF6D0A7444843E8597B654,
+				7FF1116D316B05306F32B245,
+			);
+		};
+		1C60369D7E64931C967AB4C6 = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		7DFDCE853A7833CA4A8A602B = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F75C9D4A1EEED71B13EBB1B3 = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A709815C6E2215DB8CE75BC0 = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				246C708573A7AC75F87366A0,
+				FE7F441E81772C0E3E2D300B,
+				43FA2FD0A5A11240E43E60E0,
+				A72653C785557A428C737A15,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C748B7605A1EC8049E1619E5 = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				8CB40375EF408F7AE4BBA18D,
+				8EF983CF45CECDDCD93ACAF2,
+				0A167E0653B1475DC2BA087A,
+				E28AA9B4720C80FCE6A582AC,
+				187C7DC03BACF882A7D96590,
+				C336D8AEF95E96A80D1C2914,
+				C90346D5B2CB299056B478D6,
+				7970296943FF7E49A8C05486,
+				48B50B98939F8D702130F146,
+				C6E3150095DA9D60AF7A3D1F,
+				27AE9AA2E77DE8231FF47D02,
+				D196A88075D71453CE5BC9D1,
+				3537AB03EE51C0C58F8B6663,
+				CFEB87028B7EBC86B7EED4EB,
+				BF0501539918495EB2083E6E,
+				DEBDA46369D85E61793E2D25,
+				3CEC5E799FEE4C72B9B200F0,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F99DCC81D2E35240E2C4F2E1 = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AC003C716FE2F17BD25732D6,
+				7BEEF6A368F62B285CCDEFCB,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		1FCCBD816060D0BBD18EB4BF = {
+			isa = PBXTargetDependency;
+			target = 5CDF6D0A7444843E8597B654;
+			targetProxy = 7002C155409974A76A7D6A69;
+		};
+		8195E7DC828A9C7B4B6406E6 = {
+			isa = PBXTargetDependency;
+			target = D004E6AACFBF68AC98797E1E;
+			targetProxy = 72663A95FBB573AACB6225AB;
+		};
+		0CC31A010A9EAFED2597BEBC = {
+			isa = XCBuildConfiguration;
+			name = Release;
+			buildSettings = {
+				SDKROOT = watchos;
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				WATCHOS_DEPLOYMENT_TARGET = 26.0;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				CODE_SIGN_STYLE = Automatic;
+				MARKETING_VERSION = 1.0.0;
+				CURRENT_PROJECT_VERSION = 1;
+				TARGETED_DEVICE_FAMILY = 4;
+				BUNDLE_PREFIX = local.personal.jarvis;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+			};
+		};
+		142FBA23157B1B0D816F03D9 = {
+			isa = XCBuildConfiguration;
+			name = Release;
+			buildSettings = {
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(BUNDLE_PREFIX).watchapp.tests";
+				GENERATE_INFOPLIST_FILE = YES;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Jarvis Watch App.app/Jarvis Watch App";
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+			};
+		};
+		1E551B56EC419D4A1B5EBBE4 = {
+			isa = XCBuildConfiguration;
+			name = Release;
+			buildSettings = {
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(BUNDLE_PREFIX).watchapp.widget";
+				INFOPLIST_FILE = "Config/Widget.plist";
+				GENERATE_INFOPLIST_FILE = NO;
+				SKIP_INSTALL = YES;
+				APPLICATION_EXTENSION_API_ONLY = YES;
+			};
+		};
+		2D624EBF43BC1A9916442239 = {
+			isa = XCBuildConfiguration;
+			name = Debug;
+			buildSettings = {
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(BUNDLE_PREFIX).watchapp";
+				PRODUCT_MODULE_NAME = JarvisWatch;
+				INFOPLIST_FILE = "Config/Info.plist";
+				GENERATE_INFOPLIST_FILE = NO;
+				SKIP_INSTALL = NO;
+			};
+		};
+		487B8E3457A0A6862ECA2F5D = {
+			isa = XCBuildConfiguration;
+			name = Release;
+			buildSettings = {
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(BUNDLE_PREFIX).watchapp";
+				PRODUCT_MODULE_NAME = JarvisWatch;
+				INFOPLIST_FILE = "Config/Info.plist";
+				GENERATE_INFOPLIST_FILE = NO;
+				SKIP_INSTALL = NO;
+			};
+		};
+		7607E060366236497909AD63 = {
+			isa = XCBuildConfiguration;
+			name = Debug;
+			buildSettings = {
+				SDKROOT = watchos;
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				WATCHOS_DEPLOYMENT_TARGET = 26.0;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				CODE_SIGN_STYLE = Automatic;
+				MARKETING_VERSION = 1.0.0;
+				CURRENT_PROJECT_VERSION = 1;
+				TARGETED_DEVICE_FAMILY = 4;
+				BUNDLE_PREFIX = local.personal.jarvis;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+		};
+		7F264C34A35344FCE2CB10D8 = {
+			isa = XCBuildConfiguration;
+			name = Debug;
+			buildSettings = {
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(BUNDLE_PREFIX).watchapp.tests";
+				GENERATE_INFOPLIST_FILE = YES;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Jarvis Watch App.app/Jarvis Watch App";
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+			};
+		};
+		8B1BCD29F029CEF69427E131 = {
+			isa = XCBuildConfiguration;
+			name = Debug;
+			buildSettings = {
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(BUNDLE_PREFIX).watchapp.widget";
+				INFOPLIST_FILE = "Config/Widget.plist";
+				GENERATE_INFOPLIST_FILE = NO;
+				SKIP_INSTALL = YES;
+				APPLICATION_EXTENSION_API_ONLY = YES;
+			};
+		};
+		56A1126895283EB8450622CC = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				8B1BCD29F029CEF69427E131,
+				1E551B56EC419D4A1B5EBBE4,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		9C6F15689B11ACC7E0EBAB33 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				7607E060366236497909AD63,
+				0CC31A010A9EAFED2597BEBC,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		AAC98FED03D2D39758DBE611 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				7F264C34A35344FCE2CB10D8,
+				142FBA23157B1B0D816F03D9,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		F3BFDFAE2436E1A108C36AC8 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				2D624EBF43BC1A9916442239,
+				487B8E3457A0A6862ECA2F5D,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+	};
+	rootObject = 244210E48437B6556980A702;
+}

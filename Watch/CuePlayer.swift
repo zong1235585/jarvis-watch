@@ -1,0 +1,136 @@
+import AVFAudio
+import Foundation
+import WatchKit
+
+@MainActor
+final class CuePlayer: CuePlaying {
+    private let engine: AVAudioEngine
+    private let player = AVAudioPlayerNode()
+    private let format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)
+    private var current: (id: UUID, continuation: CheckedContinuation<Void, Never>)?
+    private var timeout: Task<Void, Never>?
+
+    init(engine: AVAudioEngine) {
+        self.engine = engine
+        if let format {
+            engine.attach(player)
+            engine.connect(player, to: engine.mainMixerNode, format: format)
+        }
+    }
+
+    func play(_ cue: SessionTone) async {
+        guard !Task.isCancelled, engine.isRunning, let buffer = makeBuffer(cue) else { return }
+        stop()
+        let id = UUID()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                guard !Task.isCancelled else {
+                    continuation.resume()
+                    return
+                }
+                current = (id, continuation)
+                player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack, completionHandler: playbackCompletion(id))
+                player.play()
+
+                let duration = Double(buffer.frameLength) / buffer.format.sampleRate
+                timeout = Task { [weak self] in
+                    do { try await Task.sleep(for: .seconds(duration + 0.5)) }
+                    catch { return }
+                    self?.complete(id)
+                }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.complete(id) }
+        }
+    }
+
+    func haptic(_ feedback: SessionHaptic) {
+        let haptic: WKHapticType = switch feedback {
+        case .start: .start
+        case .stop: .stop
+        case .click: .click
+        case .success: .success
+        case .failure: .failure
+        }
+        WKInterfaceDevice.current().play(haptic)
+    }
+
+    func stop() {
+        guard let current else { return }
+        self.current = nil
+        timeout?.cancel()
+        timeout = nil
+        player.stop()
+        current.continuation.resume()
+    }
+
+    private func complete(_ id: UUID) {
+        if current?.id == id { stop() }
+    }
+
+    private nonisolated func playbackCompletion(_ id: UUID) -> AVAudioPlayerNodeCompletionHandler {
+        { [weak self] _ in
+            Task { @MainActor in self?.complete(id) }
+        }
+    }
+
+    private func makeBuffer(_ cue: SessionTone) -> AVAudioPCMBuffer? {
+        guard let format else { return nil }
+        let description = CueDescription(cue)
+        let rate = format.sampleRate
+        let segments = description.frequencies.map { frequency in
+            (frequency, Int(rate * (frequency == 0 ? description.gap : description.duration)))
+        }
+        let count = segments.reduce(0) { $0 + $1.1 }
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count)),
+              let samples = buffer.floatChannelData?[0] else { return nil }
+        buffer.frameLength = AVAudioFrameCount(count)
+        let fade = rate * 0.012
+        var offset = 0
+        for (frequency, length) in segments {
+            for sample in 0..<length {
+                let envelope = min(1, Double(min(sample, length - sample - 1)) / fade)
+                let phase = 2 * Double.pi * frequency * Double(sample) / rate
+                samples[offset + sample] = Float(description.gain * envelope * sin(phase))
+            }
+            offset += length
+        }
+        return buffer
+    }
+}
+
+private struct CueDescription {
+    let frequencies: [Double]
+    let duration: TimeInterval
+    let gain: Double
+    let gap: TimeInterval = 0.035
+
+    init(_ cue: SessionTone) {
+        switch cue {
+        case .start:
+            frequencies = [660, 0, 880]
+            duration = 0.085
+            gain = 0.19
+        case .end:
+            frequencies = [590, 0, 415]
+            duration = 0.09
+            gain = 0.14
+        case .error:
+            frequencies = [260, 0, 235]
+            duration = 0.1
+            gain = 0.2
+        case .missed:
+            frequencies = [510, 0, 280]
+            duration = 0.095
+            gain = 0.12
+        case .quietEnd:
+            frequencies = [440, 0, 335]
+            duration = 0.08
+            gain = 0.075
+        case .tick:
+            frequencies = [780]
+            duration = 0.045
+            gain = 0.045
+        }
+    }
+}

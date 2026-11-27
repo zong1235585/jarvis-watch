@@ -1,0 +1,373 @@
+import Foundation
+#if canImport(Combine)
+import Combine
+#else
+// The portable test target runs the same controller without SwiftUI's observation layer.
+protocol ObservableObject: AnyObject {}
+@propertyWrapper struct Published<Value> { var wrappedValue: Value }
+#endif
+
+@MainActor final class SessionController: ObservableObject {
+    @Published private(set) var state = SessionState.idle
+    @Published private(set) var transcript = ""
+    @Published private(set) var speech = ""
+    @Published private(set) var lastError = ""
+    @Published private(set) var healthStatus = ""
+    @Published private(set) var level = 0.0
+    @Published private(set) var turn = 0
+    @Published private(set) var timeline = DebugTimeline()
+
+    private let audio: any AudioCapturing
+    private let speaker: any Speaking
+    private let cues: any CuePlaying
+    private let api: any VoiceAPIClient
+    private let clock: any SessionClock
+    private let onSessionActive: (Bool) -> Void
+    private var tuning = Tuning()
+    private var sessionID: UUID?
+    private var activeFile: URL?
+    private var stageTask: Task<Void, Never>?
+    private var sessionLimit: Task<Void, Never>?
+    private var listenLimit: Task<Void, Never>?
+    private var listenDeadline = 0.0
+    private var feedback: [Task<Void, Never>] = []
+    private var speakingFiller = false
+    private var lastVoiceEnd: TimeInterval?
+    private var testingSpeech = false
+
+    init(audio: any AudioCapturing, speaker: any Speaking, cues: any CuePlaying,
+         api: any VoiceAPIClient, clock: any SessionClock = SystemSessionClock(),
+         onSessionActive: @escaping (Bool) -> Void = { _ in }) {
+        self.audio = audio
+        self.speaker = speaker
+        self.cues = cues
+        self.api = api
+        self.clock = clock
+        self.onSessionActive = onSessionActive
+    }
+
+    func tap(tuning: Tuning) {
+        switch state {
+        case .idle: start(tuning: tuning)
+        case .recording: audio.finishRecording()
+        case .cue, .waitingSpeech, .processing, .speaking: end()
+        case .ending, .error: break
+        }
+    }
+
+    func start(tuning: Tuning) {
+        guard state == .idle else { return }
+        speaker.stop()
+        testingSpeech = false
+        self.tuning = tuning
+        lastVoiceEnd = nil
+        let id = UUID()
+        sessionID = id
+        turn = 1
+        level = 0
+        transcript = ""
+        speech = ""
+        lastError = ""
+        timeline = DebugTimeline(start: clock.now)
+        mark("session_started")
+        state = .cue
+        onSessionActive(true)
+        sessionLimit = timer(after: tuning.maxSession) { [weak self] in
+            guard let self, self.sessionID == id else { return }
+            self.mark("session_limit")
+            self.reset()
+        }
+        stageTask = Task {
+            guard isAt(.cue, id) else { return }
+            do {
+                try await audio.start { [weak self] event in
+                    guard let self, self.sessionID == id else {
+                        if case .speechEnded(let file) = event { Self.remove(file) }
+                        return
+                    }
+                    self.handle(event)
+                }
+                guard isAt(.cue, id) else { return }
+                cues.haptic(.start)
+                if tuning.cueMode == .tone || tuning.cueMode == .both {
+                    await cues.play(.start)
+                }
+                guard isAt(.cue, id) else { return }
+                if tuning.cueMode == .phrase || tuning.cueMode == .both {
+                    await speaker.speak("Слушаю", rate: Float(tuning.ttsRate))
+                    guard isAt(.cue, id) else { return }
+                    lastVoiceEnd = clock.now
+                }
+                guard isAt(.cue, id) else { return }
+                mark("cue_played")
+                let delayEnd = clock.now + tuning.cueToRecordDelay
+                try await clock.sleep(until: max(delayEnd, tailDeadline))
+                guard isAt(.cue, id) else { return }
+                openWindow()
+            } catch {
+                guard isAt(.cue, id) else { return }
+                fail((error as? LocalizedError)?.errorDescription ?? "Не удалось включить микрофон")
+            }
+        }
+    }
+
+    func interrupt() {
+        guard sessionID != nil else { return }
+        mark("interrupted")
+        reset()
+    }
+
+    func checkHealth() async {
+        healthStatus = "Проверяю…"
+        do {
+            healthStatus = try await api.health()
+        } catch {
+            healthStatus = (error as? LocalizedError)?.errorDescription ?? "Нет связи с сервером"
+        }
+    }
+
+    func testSpeech(tuning: Tuning) async {
+        guard state == .idle, !testingSpeech else { return }
+        testingSpeech = true
+        await speaker.speak("Проверка голоса", rate: Float(tuning.ttsRate))
+        testingSpeech = false
+    }
+
+    private func handle(_ event: CaptureEvent) {
+        switch event {
+        case .level(let value):
+            if state == .recording || state == .waitingSpeech { level = value }
+        case .speechStarted where state == .waitingSpeech:
+            state = .recording
+            mark("speech_started")
+        case .speechEnded(let file):
+            guard state == .recording, let id = sessionID else {
+                Self.remove(file)
+                return
+            }
+            mark("speech_ended")
+            beginUpload(file, id: id)
+        case .noiseOnly where state == .recording:
+            mark("noise_only")
+            state = .waitingSpeech
+            if clock.now >= listenDeadline { endForSilence() }
+        case .noSpeechTimeout where state == .waitingSpeech:
+            endForSilence()
+        case .interrupted: interrupt()
+        case .failed:
+            guard state != .ending, state != .error else { return }
+            fail("Не удалось записать звук")
+        default: break
+        }
+    }
+
+    private func openWindow() {
+        guard let id = sessionID else { return }
+        let window = turn == 1 ? tuning.initialWait : tuning.followUpWindow
+        state = .waitingSpeech
+        level = 0
+        listenDeadline = clock.now + window
+        mark("listening")
+        listenLimit?.cancel()
+        // Audio frames can stop arriving. Bound the window by wall time as well as VAD time.
+        listenLimit = timer(after: window) { [weak self] in
+            guard let self, self.isAt(.waitingSpeech, id) else { return }
+            self.endForSilence()
+        }
+        audio.listen(tuning: tuning, window: window)
+    }
+
+    private func endForSilence() {
+        mark("no_speech_timeout")
+        end(turn == 1 ? .missed : .quietEnd)
+    }
+
+    private func beginUpload(_ file: URL, id: UUID) {
+        listenLimit?.cancel()
+        state = .processing
+        level = 0
+        activeFile = file
+        let requestTurn = turn
+        cues.haptic(.click)
+        mark("upload_started")
+        startFeedback(id)
+        stageTask = Task {
+            guard isAt(.processing, id), turn == requestTurn else { return }
+            do {
+                let reply = try await api.upload(file: file, sessionID: id, turn: requestTurn)
+                guard isAt(.processing, id), turn == requestTurn else { return }
+                mark("upload_finished")
+                stopFeedback()
+                releaseFile()
+                accept(reply, id: id)
+            } catch {
+                guard isAt(.processing, id), turn == requestTurn else { return }
+                mark("upload_failed")
+                fail((error as? LocalizedError)?.errorDescription ?? "Нет связи с сервером")
+            }
+        }
+    }
+
+    private func startFeedback(_ id: UUID) {
+        if tuning.processingSound {
+            feedback.append(repeating(every: tuning.tickInterval, id: id) { [weak self] in
+                await self?.cues.play(.tick)
+            })
+        }
+        feedback.append(repeating(every: tuning.hapticInterval, id: id) { [weak self] in
+            self?.cues.haptic(.click)
+        })
+        feedback.append(timer(after: tuning.fillerAfter) { [weak self] in
+            guard let self, self.isAt(.processing, id) else { return }
+            self.speakingFiller = true
+            await self.speaker.speak("Секунду", rate: Float(self.tuning.ttsRate))
+            guard self.isAt(.processing, id) else { return }
+            self.speakingFiller = false
+            self.lastVoiceEnd = self.clock.now
+        })
+        feedback.append(timer(after: tuning.processingTimeout) { [weak self] in
+            guard let self, self.isAt(.processing, id) else { return }
+            self.mark("upload_timeout")
+            self.fail("Сервер не ответил")
+        })
+    }
+
+    private func accept(_ reply: VoiceReply, id: UUID) {
+        transcript = reply.transcript
+        speech = reply.speech
+        timeline.serverTimings = reply.timings
+        switch reply.status {
+        case "empty": end(.quietEnd)
+        case "error": fail(speech.isEmpty ? "Что-то пошло не так" : speech)
+        case "ok", "end":
+            state = .speaking
+            cues.haptic(.success)
+            stageTask = Task {
+                guard isAt(.speaking, id) else { return }
+                if !reply.speech.isEmpty {
+                    mark("tts_started")
+                    await speaker.speak(reply.speech, rate: Float(tuning.ttsRate))
+                    guard isAt(.speaking, id) else { return }
+                    mark("tts_finished")
+                    lastVoiceEnd = clock.now
+                }
+                if tailDeadline > clock.now {
+                    do { try await clock.sleep(until: tailDeadline) }
+                    catch { return }
+                }
+                guard isAt(.speaking, id) else { return }
+                if reply.status == "ok", reply.listen {
+                    turn += 1
+                    openWindow()
+                } else {
+                    end()
+                }
+            }
+        default: fail("Что-то пошло не так")
+        }
+    }
+
+    private func end(_ tone: SessionTone = .end) {
+        guard let id = sessionID, state != .ending else { return }
+        state = .ending
+        cancelStage()
+        cues.haptic(.stop)
+        stageTask = Task {
+            guard isAt(.ending, id) else { return }
+            await cues.play(tone)
+            guard isAt(.ending, id) else { return }
+            reset()
+        }
+    }
+
+    private func fail(_ message: String) {
+        guard let id = sessionID else { return }
+        state = .error
+        lastError = message
+        mark("error")
+        cancelStage()
+        cues.haptic(.failure)
+        stageTask = Task {
+            guard isAt(.error, id) else { return }
+            await cues.play(.error)
+            guard isAt(.error, id) else { return }
+            if !message.isEmpty {
+                mark("tts_started")
+                await speaker.speak(message, rate: Float(tuning.ttsRate))
+                guard isAt(.error, id) else { return }
+                mark("tts_finished")
+            }
+            reset()
+        }
+    }
+
+    private func isAt(_ stage: SessionState, _ id: UUID) -> Bool {
+        sessionID == id && state == stage && !Task.isCancelled
+    }
+
+    private var tailDeadline: TimeInterval {
+        lastVoiceEnd.map { $0 + tuning.tail } ?? 0
+    }
+
+    private func timer(after interval: Double, action: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
+        let deadline = clock.now + interval
+        return Task { [clock] in
+            do { try await clock.sleep(until: deadline) } catch { return }
+            guard !Task.isCancelled else { return }
+            await action()
+        }
+    }
+
+    private func repeating(every interval: Double, id: UUID,
+                           action: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
+        let first = clock.now + interval
+        return Task { [weak self, clock] in
+            var deadline = first
+            while !Task.isCancelled {
+                do { try await clock.sleep(until: deadline) } catch { return }
+                guard self?.isAt(.processing, id) == true else { return }
+                deadline = clock.now + interval
+                await action()
+            }
+        }
+    }
+
+    private func cancelStage() {
+        stageTask?.cancel()
+        stageTask = nil
+        listenLimit?.cancel()
+        listenLimit = nil
+        stopFeedback()
+        releaseFile()
+    }
+
+    private func stopFeedback() {
+        feedback.forEach { $0.cancel() }
+        feedback.removeAll()
+        if speakingFiller {
+            lastVoiceEnd = clock.now
+            speakingFiller = false
+        }
+        cues.stop()
+        speaker.stop()
+    }
+
+    private func reset() {
+        sessionID = nil
+        sessionLimit?.cancel()
+        sessionLimit = nil
+        cancelStage()
+        audio.stop()
+        level = 0
+        mark("session_finished")
+        state = .idle
+        onSessionActive(false)
+    }
+
+    private func mark(_ name: String) { timeline.record(name, at: clock.now) }
+    private static func remove(_ file: URL) { try? FileManager.default.removeItem(at: file) }
+    private func releaseFile() {
+        if let file = activeFile { Self.remove(file) }
+        activeFile = nil
+    }
+}

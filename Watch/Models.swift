@@ -1,0 +1,64 @@
+import Foundation
+
+struct VoiceTimings: Decodable, Equatable, Sendable {
+    var stt_ms = 0
+    var llm_ms = 0
+    private enum CodingKeys: String, CodingKey { case stt_ms, llm_ms }
+
+    init(stt_ms: Int = 0, llm_ms: Int = 0) {
+        self.stt_ms = stt_ms
+        self.llm_ms = llm_ms
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        stt_ms = try values.decodeIfPresent(Int.self, forKey: .stt_ms) ?? 0
+        llm_ms = try values.decodeIfPresent(Int.self, forKey: .llm_ms) ?? 0
+    }
+}
+
+struct VoiceReply: Decodable, Equatable, Sendable {
+    var status = ""
+    var transcript = ""
+    var speech = ""
+    var listen = false
+    var timings = VoiceTimings()
+
+    private enum CodingKeys: String, CodingKey { case status, transcript, speech, listen, timings }
+
+    init(status: String, transcript: String = "", speech: String = "", listen: Bool = false,
+         timings: VoiceTimings = .init()) {
+        self.status = status
+        self.transcript = transcript
+        self.speech = speech
+        self.listen = listen
+        self.timings = timings
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        status = try values.decodeIfPresent(String.self, forKey: .status) ?? ""
+        transcript = try values.decodeIfPresent(String.self, forKey: .transcript) ?? ""
+        speech = try values.decodeIfPresent(String.self, forKey: .speech) ?? ""
+        listen = try values.decodeIfPresent(Bool.self, forKey: .listen) ?? false
+        timings = try values.decodeIfPresent(VoiceTimings.self, forKey: .timings) ?? .init()
+    }
+}
+
+struct HealthReply: Decodable {
+    let status: String
+    let telegram: String
+}
+
+enum VoiceAPIError: LocalizedError {
+    case notConfigured, unauthorized, timeout, connection, invalidResponse, server
+    var errorDescription: String? {
+        switch self {
+        case .notConfigured: return "Проверь настройки сервера"
+        case .unauthorized: return "Неверный токен"
+        case .timeout: return "Сервер не ответил"
+        case .connection: return "Нет связи с сервером"
+        case .invalidResponse, .server: return "Что-то пошло не так"
+        }
+    }
+}

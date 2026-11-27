@@ -1,0 +1,7 @@
+Watch/Secrets.swift
+.build/
+.swiftpm/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+.DS_Store
