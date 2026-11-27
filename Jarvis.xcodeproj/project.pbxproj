@@ -599,6 +599,7 @@
 			buildSettings = {
 				SDKROOT = watchos;
 				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				ALWAYS_SEARCH_USER_PATHS = NO;
 				WATCHOS_DEPLOYMENT_TARGET = 26.0;
 				SKIP_INSTALL = YES;
 				SWIFT_VERSION = 5.0;
@@ -670,6 +671,7 @@
 			buildSettings = {
 				SDKROOT = watchos;
 				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				ALWAYS_SEARCH_USER_PATHS = NO;
 				WATCHOS_DEPLOYMENT_TARGET = 26.0;
 				SKIP_INSTALL = YES;
 				SWIFT_VERSION = 5.0;

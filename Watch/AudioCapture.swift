@@ -1,5 +1,5 @@
 import AVFAudio
-import AudioToolbox
+import CoreAudioTypes
 import Darwin
 import Foundation
 

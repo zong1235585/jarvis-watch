@@ -50,6 +50,31 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/DerivedData" -parallel-testing-enabled NO \
             -resultBundlePath "$RUNNER_TEMP/Tests.xcresult" test
 
+      - name: Build and verify the unsigned watchOS device app
+        run: |
+          set -euo pipefail
+          cmp Config/Secrets.example.swift Watch/Secrets.swift
+          xcodebuild -project Jarvis.xcodeproj -scheme 'Jarvis Watch App' \
+            -configuration Release -destination 'generic/platform=watchOS' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" CODE_SIGNING_ALLOWED=NO \
+            -resultBundlePath "$RUNNER_TEMP/DeviceBuild.xcresult" build
+          app="$RUNNER_TEMP/DerivedData/Build/Products/Release-watchos/Jarvis Watch App.app"
+          for bundle in "$app" "$app/PlugIns/Jarvis Widget.appex"; do
+            platform=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleSupportedPlatforms:0' "$bundle/Info.plist")
+            [[ "$platform" == "WatchOS" ]]
+            executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$bundle/Info.plist")
+            test -x "$bundle/$executable"
+          done
+          /usr/bin/ditto -c -k --keepParent "$app" "$RUNNER_TEMP/Jarvis-watchOS-device-unsigned.zip"
+
+      - name: Save unsigned watchOS device app
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Jarvis-watchOS-device-unsigned
+          path: ${{ runner.temp }}/Jarvis-watchOS-device-unsigned.zip
+          if-no-files-found: error
+          retention-days: 2
+
       - name: Keep Xcode results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -58,5 +83,6 @@ jobs:
           path: |
             ${{ runner.temp }}/Build.xcresult
             ${{ runner.temp }}/Tests.xcresult
+            ${{ runner.temp }}/DeviceBuild.xcresult
           if-no-files-found: ignore
           retention-days: 2
