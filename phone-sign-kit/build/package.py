@@ -40,7 +40,7 @@ def package_source(stage: Path, kit: Path, output: Path) -> None:
             raise ValueError("The generated source archive failed its CRC check")
 
 
-def verify_ipa(ipa: Path) -> None:
+def verify_ipa(ipa: Path, feature: bool = False) -> None:
     with zipfile.ZipFile(ipa) as archive:
         names = set(archive.namelist())
         if archive.testzip() is not None:
@@ -58,6 +58,11 @@ def verify_ipa(ipa: Path) -> None:
             # The pinned Xcode project targets 64-bit iPhone devices.
             if struct.unpack("<II", header) != (0xFEEDFACF, 0x0100000C):
                 raise ValueError(f"{filename} is not a thin arm64 Mach-O")
+            if feature and bundle.endswith("/SideStore.app"):
+                executable = archive.read(filename)
+                label = "Подписать приложение для Watch"
+                if not any(label.encode(enc) in executable for enc in ("utf-8", "utf-16le")):
+                    raise ValueError("Compiled iPhone app is missing the standalone signer menu")
         archive.getinfo("Payload/SideStore.app/SideBackup.ipa")
 
 
@@ -67,9 +72,11 @@ if __name__ == "__main__":
     pack = commands.add_parser("source")
     for argument in ("stage", "kit", "output"):
         pack.add_argument(argument, type=Path)
-    commands.add_parser("verify").add_argument("ipa", type=Path)
+    verify = commands.add_parser("verify")
+    verify.add_argument("ipa", type=Path)
+    verify.add_argument("--feature", action="store_true")
     args = parser.parse_args()
     if args.command == "source":
         package_source(args.stage, args.kit, args.output)
     else:
-        verify_ipa(args.ipa)
+        verify_ipa(args.ipa, args.feature)

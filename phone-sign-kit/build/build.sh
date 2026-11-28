@@ -78,7 +78,7 @@ compile_app() {
         tail -n 150 "$job/logs/xcode.log" >&2
         exit 1
     }
-    python3 "$kit/build/package.py" verify "$store/SideStore.ipa"
+    python3 "$kit/build/package.py" verify --feature "$store/SideStore.ipa"
     cp "$store/SideStore.ipa" "$job/dist/SideStore-Watch-Signer.ipa"
     (
         cd "$job/dist"
