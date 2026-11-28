@@ -1,5 +1,24 @@
 import SwiftUI
 
+struct ForegroundLaunch {
+    private var waitingForForeground = true
+
+    mutating func shouldStart(phase: ScenePhase, requested: Bool, autoStart: Bool) -> Bool {
+        switch phase {
+        case .background:
+            waitingForForeground = true
+            return false
+        case .active:
+            let enteringForeground = waitingForForeground
+            waitingForForeground = false
+            return requested || (enteringForeground && autoStart)
+        default:
+            // A permission sheet or a dimmed display can briefly make the scene inactive.
+            return false
+        }
+    }
+}
+
 @MainActor
 struct ContentView: View {
     @ObservedObject var controller: SessionController
@@ -8,7 +27,7 @@ struct ContentView: View {
     @Environment(\.isLuminanceReduced) private var dimmed
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var page = 0
-    @State private var opened = false
+    @State private var foregroundLaunch = ForegroundLaunch()
 
     private var appearance: VoiceAppearance { VoiceAppearance(state: controller.state) }
     private var tuning: Tuning { Tuning(defaults: .standard) }
@@ -34,19 +53,14 @@ struct ContentView: View {
     }
 
     private func activate() {
-        guard phase == .active else { return }
-        if launch.pending {
-            page = 0
-            opened = true
-            launch.consume()
-            controller.start(tuning: tuning)
-        } else if !opened {
-            opened = true
-            if tuning.autoStartOnLaunch, ProcessInfo.processInfo.environment["JARVIS_DISABLE_AUTOSTART"] != "1",
-               ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
-                controller.start(tuning: tuning)
-            }
-        }
+        let settings = tuning
+        let environment = ProcessInfo.processInfo.environment
+        let autoStart = settings.autoStartOnLaunch && environment["JARVIS_DISABLE_AUTOSTART"] != "1"
+            && environment["XCTestConfigurationFilePath"] == nil
+        guard foregroundLaunch.shouldStart(phase: phase, requested: launch.pending, autoStart: autoStart) else { return }
+        if launch.pending { launch.consume() }
+        page = 0
+        controller.start(tuning: settings)
     }
 
     private var conversation: some View {

@@ -1,4 +1,7 @@
 import XCTest
+#if canImport(SwiftUI) && os(watchOS)
+import SwiftUI
+#endif
 @testable import JarvisWatch
 
 @MainActor private final class ManualClock: SessionClock {
@@ -338,3 +341,60 @@ final class SessionTests: XCTestCase {
         h.controller.interrupt()
     }
 }
+
+#if canImport(SwiftUI) && os(watchOS)
+final class ForegroundLaunchTests: XCTestCase {
+    @MainActor func testColdAndWarmOpenStartOnceWhileInactiveTransitionsDoNot() {
+        var launch = ForegroundLaunch()
+        func handle(_ phase: ScenePhase) -> Bool {
+            launch.shouldStart(phase: phase, requested: false, autoStart: true)
+        }
+
+        XCTAssertFalse(handle(.inactive))
+        XCTAssertTrue(handle(.active))
+        XCTAssertFalse(handle(.inactive))
+        XCTAssertFalse(handle(.active))
+        XCTAssertFalse(handle(.background))
+        XCTAssertFalse(handle(.inactive))
+        XCTAssertTrue(handle(.active))
+        XCTAssertFalse(handle(.active))
+    }
+
+    @MainActor func testDisabledAutostartStillAllowsAnExplicitRequestWhenActive() {
+        var launch = ForegroundLaunch()
+        XCTAssertFalse(launch.shouldStart(phase: .active, requested: false, autoStart: false))
+        XCTAssertFalse(launch.shouldStart(phase: .background, requested: false, autoStart: false))
+        XCTAssertFalse(launch.shouldStart(phase: .inactive, requested: true, autoStart: false))
+        XCTAssertTrue(launch.shouldStart(phase: .active, requested: true, autoStart: false))
+        XCTAssertFalse(launch.shouldStart(phase: .active, requested: false, autoStart: true))
+        XCTAssertTrue(launch.shouldStart(phase: .active, requested: true, autoStart: false))
+    }
+
+    @MainActor func testWarmOpenPreservesRecordingAndRestartsAnIdleMicrophone() async {
+        let h = Harness()
+        var launch = ForegroundLaunch()
+        func handle(_ phase: ScenePhase) {
+            if launch.shouldStart(phase: phase, requested: false, autoStart: true) {
+                h.controller.start(tuning: h.tuning)
+            }
+        }
+
+        handle(.active)
+        await until { h.controller.state == .waitingSpeech }
+        h.audio.handle?(.speechStarted)
+        handle(.background)
+        handle(.active)
+        XCTAssertEqual(h.controller.state, .recording)
+        XCTAssertEqual(h.audio.starts, 1)
+        XCTAssertEqual(h.audio.stops, 0)
+
+        h.controller.interrupt()
+        XCTAssertEqual(h.controller.state, .idle)
+        handle(.background)
+        handle(.active)
+        await until { h.controller.state == .waitingSpeech }
+        XCTAssertEqual(h.audio.starts, 2)
+        h.controller.interrupt()
+    }
+}
+#endif
