@@ -79,8 +79,8 @@ compile_app() {
         make build || exit 1
         # Xcode enumerates synchronized resources before this IPA is generated.
         # The release source archive omits its prebuilt placeholder.
-        unzip -tq AltStore/Resources/SideBackup.ipa || exit 1
-        cp AltStore/Resources/SideBackup.ipa SideStore.xcarchive/Products/Applications/SideStore.app/ || exit 1
+        unzip -tq build/SideBackup.ipa || exit 1
+        cp build/SideBackup.ipa SideStore.xcarchive/Products/Applications/SideStore.app/ || exit 1
         make fakesign ipa
     ) > "$job/logs/xcode.log" 2>&1 || {
         tail -n 150 "$job/logs/xcode.log" >&2
