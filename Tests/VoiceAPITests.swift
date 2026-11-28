@@ -3,6 +3,54 @@ import XCTest
 @testable import JarvisWatch
 
 final class VoiceAPITests: XCTestCase {
+    func testLocationIsRoundedAndCalendarCanReportAnEmptyDayWithoutHealth() throws {
+        let instant = Date(timeIntervalSince1970: 86400)
+        let location = WatchLocation(latitude: 55.7558, longitude: -18.166, measuredAt: instant)
+        let day = WatchCalendar(from: instant, to: instant.addingTimeInterval(86400), events: [], truncated: false)
+        let snapshot = WatchVoiceContext(timeZone: "UTC", metrics: [:], calendar: day, location: location)
+        let body = VoiceMultipart(audio: Data([42]), sessionID: UUID(), turn: 1, context: snapshot)
+        let line = try XCTUnwrap(String(decoding: body.data, as: UTF8.self)
+            .components(separatedBy: "\r\n").first { $0.hasPrefix("{") })
+        let record = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
+        let area = try XCTUnwrap(record["location"] as? [String: Any])
+        XCTAssertEqual(area["latitude"] as? Double, 55.8)
+        XCTAssertEqual(area["longitude"] as? Double, -18.2)
+        XCTAssertEqual(area["measured_at"] as? String, "1970-01-02T00:00:00Z")
+        let calendar = try XCTUnwrap(record["calendar"] as? [String: Any])
+        XCTAssertEqual(calendar["from"] as? String, "1970-01-02T00:00:00Z")
+        XCTAssertEqual(calendar["to"] as? String, "1970-01-03T00:00:00Z")
+        XCTAssertEqual((calendar["events"] as? [[String: Any]])?.count, 0)
+        XCTAssertEqual(calendar["truncated"] as? Bool, false)
+    }
+
+    func testContextIsOptionalAndKeepsUnitsAndSampleTime() throws {
+        let id = UUID(), empty = WatchVoiceContext(timeZone: "Europe/Moscow", metrics: [:])
+        func body(_ context: WatchVoiceContext?) -> String {
+            let multipart = VoiceMultipart(audio: Data([42]), sessionID: id, turn: 1,
+                                           context: context, boundary: "sample")
+            return String(decoding: multipart.data, as: UTF8.self)
+        }
+        XCTAssertEqual(body(nil), body(empty))
+        let instant = Date(timeIntervalSince1970: 86400)
+        let measured = WatchMetric(value: 76, unit: "bpm", measuredAt: instant)
+        let daily = WatchMetric(value: 2.75, unit: "km", measuredAt: instant,
+                                periodStart: instant.addingTimeInterval(-10800))
+        let snapshot = WatchVoiceContext(timeZone: "Europe/Moscow",
+                                        metrics: ["heart_rate": measured, "cycling_distance_today": daily])
+        let json = try XCTUnwrap(body(snapshot).components(separatedBy: "\r\n").first { $0.hasPrefix("{") })
+        let record = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        let fields = try XCTUnwrap(record["metrics"] as? [String: [String: Any]])
+        XCTAssertEqual(record["time_zone"] as? String, "Europe/Moscow")
+        XCTAssertEqual(fields["heart_rate"]?["measured_at"] as? String, "1970-01-02T00:00:00Z")
+        XCTAssertNil(fields["heart_rate"]?["period_start"])
+        XCTAssertEqual(fields["cycling_distance_today"]?["value"] as? Double, 2.75)
+        XCTAssertEqual(fields["cycling_distance_today"]?["unit"] as? String, "km")
+        XCTAssertEqual(fields["cycling_distance_today"]?["period_start"] as? String, "1970-01-01T21:00:00Z")
+        XCTAssertNil(fields["steps_today"])
+        let broken = WatchMetric(value: .nan, unit: "bpm", measuredAt: instant)
+        XCTAssertEqual(body(WatchVoiceContext(timeZone: "UTC", metrics: ["heart_rate": broken])), body(nil))
+    }
+
     func testDecodeIgnoresFutureFieldsAndFillsMissingValues() throws {
         let json = #"{"status":"ok","speech":"Готово","future":{"schema":2},"timings":{"stt_ms":74,"new_timing":22}}"#
         let reply = try JSONDecoder().decode(VoiceReply.self, from: Data(json.utf8))

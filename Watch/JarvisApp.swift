@@ -8,8 +8,10 @@ struct JarvisApp: App {
     init() {
         let audio = AudioCapture()
         let runtime = RuntimeSupport()
-        let session = SessionController(audio: audio, speaker: Speaker(engine: audio.engine),
-                                       cues: audio.cuePlayer, api: Config.api) { active in
+        let api = Config.api
+        let session = SessionController(audio: audio, speaker: Speaker(engine: audio.engine, api: api),
+                                       cues: audio.cuePlayer, api: api) { active in
+            WatchContext.shared.sessionChanged(active: active)
             if active {
                 if Tuning(defaults: .standard).extendedRuntime { runtime.start() }
             } else {

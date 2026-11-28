@@ -5,6 +5,20 @@ import XCTest
 @testable import JarvisWatch
 
 final class AudioPrerollTests: XCTestCase {
+    @MainActor func testThinkingSoundIsQuietAndLoopsWithoutAnEdge() throws {
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
+        let buffer = try XCTUnwrap(CuePlayer.makeThinkingBuffer(format))
+        let samples = UnsafeBufferPointer(start: try XCTUnwrap(buffer.floatChannelData?[0]),
+                                          count: Int(buffer.frameLength))
+        XCTAssertEqual(samples.count, 64_000)
+        let peak = samples.reduce(Float.zero) { max($0, abs($1)) }
+        XCTAssertGreaterThan(peak, 0.025)
+        XCTAssertLessThan(peak, 0.06)
+        XCTAssertEqual(samples[0], 0, accuracy: 0.00001)
+        XCTAssertEqual(samples[samples.count - 1], 0, accuracy: 0.00001)
+        XCTAssertLessThan(meanSquare(samples[0..<2_000]), meanSquare(samples[31_000..<33_000]) / 100)
+    }
+
     func testRingRetainsLatestSamplesInCaptureOrder() {
         var ring = AudioPreroll(capacity: 5)
         ring.append([1, 2, 3])

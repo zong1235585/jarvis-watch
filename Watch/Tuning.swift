@@ -16,7 +16,6 @@ struct Tuning {
     var maxSession = 180.0
     var processingTimeout = 30.0
     var fillerAfter = 7.0
-    var tickInterval = 0.9
     var hapticInterval = 2.0
     var ttsRate = 0.5
     var calibration = 0.5
@@ -52,7 +51,6 @@ struct Tuning {
         .init(key: "maxSession", title: "Предел сессии, с", range: 10...180, step: 5, path: \.maxSession),
         .init(key: "processingTimeout", title: "Ожидание ответа, с", range: 2...30, step: 1, path: \.processingTimeout),
         .init(key: "fillerAfter", title: "До «Секунду», с", range: 1...30, step: 1, path: \.fillerAfter),
-        .init(key: "tickInterval", title: "Интервал тика, с", range: 0.3...5, step: 0.1, path: \.tickInterval),
         .init(key: "hapticInterval", title: "Интервал вибрации, с", range: 0.5...5, step: 0.5, path: \.hapticInterval),
         .init(key: "ttsRate", title: "Скорость голоса", range: 0.2...0.8, step: 0.05, path: \.ttsRate),
         .init(key: "calibration", title: "Калибровка фона, с", range: 0.1...1, step: 0.05, path: \.calibration),

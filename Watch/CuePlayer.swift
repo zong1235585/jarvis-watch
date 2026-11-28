@@ -6,15 +6,20 @@ import WatchKit
 final class CuePlayer: CuePlaying {
     private let engine: AVAudioEngine
     private let player = AVAudioPlayerNode()
+    private let thinkingPlayer = AVAudioPlayerNode()
     private let format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)
     private var current: (id: UUID, continuation: CheckedContinuation<Void, Never>)?
     private var timeout: Task<Void, Never>?
+    private lazy var thinkingBuffer = format.flatMap(Self.makeThinkingBuffer)
+    private var fadeOut: Task<Void, Never>?
 
     init(engine: AVAudioEngine) {
         self.engine = engine
         if let format {
             engine.attach(player)
             engine.connect(player, to: engine.mainMixerNode, format: format)
+            engine.attach(thinkingPlayer)
+            engine.connect(thinkingPlayer, to: engine.mainMixerNode, format: format)
         }
     }
 
@@ -44,6 +49,16 @@ final class CuePlayer: CuePlaying {
         }
     }
 
+    func startThinking() {
+        guard engine.isRunning, let thinkingBuffer else { return }
+        fadeOut?.cancel()
+        fadeOut = nil
+        thinkingPlayer.stop()
+        thinkingPlayer.volume = 1
+        thinkingPlayer.scheduleBuffer(thinkingBuffer, at: nil, options: .loops)
+        thinkingPlayer.play()
+    }
+
     func haptic(_ feedback: SessionHaptic) {
         let haptic: WKHapticType = switch feedback {
         case .start: .start
@@ -56,6 +71,18 @@ final class CuePlayer: CuePlaying {
     }
 
     func stop() {
+        if thinkingPlayer.isPlaying, fadeOut == nil {
+            fadeOut = Task { [weak self] in
+                guard let self else { return }
+                for step in (0..<5).reversed() {
+                    guard !Task.isCancelled else { return }
+                    self.thinkingPlayer.volume = Float(step) / 5
+                    do { try await Task.sleep(for: .milliseconds(10)) } catch { return }
+                }
+                self.thinkingPlayer.stop()
+                self.fadeOut = nil
+            }
+        }
         guard let current else { return }
         self.current = nil
         timeout?.cancel()
@@ -72,6 +99,23 @@ final class CuePlayer: CuePlaying {
         { [weak self] _ in
             Task { @MainActor in self?.complete(id) }
         }
+    }
+
+    nonisolated static func makeThinkingBuffer(_ format: AVAudioFormat) -> AVAudioPCMBuffer? {
+        let frames = Int(format.sampleRate * 4)
+        guard frames > 0, let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)),
+              let samples = buffer.floatChannelData?[0] else { return nil }
+        buffer.frameLength = AVAudioFrameCount(frames)
+        // Whole numbers of cycles over four seconds keep the sustained chord seamless.
+        for index in 0..<frames {
+            let phase = 2 * Double.pi * Double(index) / Double(frames)
+            let swell = (1 - cos(phase)) * 0.5
+            let low = 0.031 * sin(987 * phase + 0.15 * sin(phase))
+            let middle = 0.019 * sin(1480 * phase + 0.23 * sin(phase * 2))
+            let high = 0.008 * sin(2218 * phase) * (0.65 + 0.35 * sin(phase))
+            samples[index] = Float(swell * (low + middle + high))
+        }
+        return buffer
     }
 
     private func makeBuffer(_ cue: SessionTone) -> AVAudioPCMBuffer? {
@@ -127,10 +171,6 @@ private struct CueDescription {
             frequencies = [440, 0, 335]
             duration = 0.08
             gain = 0.075
-        case .tick:
-            frequencies = [780]
-            duration = 0.045
-            gain = 0.045
         }
     }
 }

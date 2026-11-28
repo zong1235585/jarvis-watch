@@ -15,8 +15,8 @@ enum Config {
            let url = Bundle.main.url(forResource: "JarvisPrivate", withExtension: "plist"),
            let data = try? Data(contentsOf: url),
            let settings = try? PropertyListDecoder().decode(DeviceConfig.self, from: data) {
-            return VoiceAPI(baseURL: settings.baseURL, token: settings.token)
+            return VoiceAPI(baseURL: settings.baseURL, token: settings.token) { WatchContext.shared.snapshot() }
         }
-        return VoiceAPI(baseURL: Secrets.baseURL, token: Secrets.token)
+        return VoiceAPI(baseURL: Secrets.baseURL, token: Secrets.token) { WatchContext.shared.snapshot() }
     }
 }

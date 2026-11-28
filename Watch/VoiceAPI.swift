@@ -3,11 +3,66 @@ import Foundation
 import FoundationNetworking
 #endif
 
+struct WatchMetric: Encodable {
+    let value: Double
+    let unit: String
+    let measuredAt: Date
+    var periodStart: Date? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case value, unit
+        case measuredAt = "measured_at"
+        case periodStart = "period_start"
+    }
+}
+
+struct WatchVoiceContext: Encodable {
+    let timeZone: String
+    let metrics: [String: WatchMetric]
+    var calendar: WatchCalendar? = nil
+    var location: WatchLocation? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case timeZone = "time_zone", metrics, calendar, location
+    }
+}
+
+struct WatchCalendar: Encodable {
+    let from: Date
+    let to: Date
+    let events: [Event]
+    let truncated: Bool
+
+    struct Event: Encodable {
+        let title: String
+        let start: Date
+        let end: Date
+        let allDay: Bool
+
+        enum CodingKeys: String, CodingKey { case title, start, end, allDay = "all_day" }
+    }
+}
+
+struct WatchLocation: Encodable {
+    let latitude: Double
+    let longitude: Double
+    let measuredAt: Date
+
+    init(latitude: Double, longitude: Double, measuredAt: Date) {
+        self.latitude = (latitude * 10).rounded() / 10
+        self.longitude = (longitude * 10).rounded() / 10
+        self.measuredAt = measuredAt
+    }
+
+    enum CodingKeys: String, CodingKey { case latitude, longitude, measuredAt = "measured_at" }
+}
+
 struct VoiceMultipart {
     let boundary: String
     let data: Data
 
-    init(audio: Data, sessionID: UUID, turn: Int, boundary: String = "Jarvis-\(UUID().uuidString)") {
+    init(audio: Data, sessionID: UUID, turn: Int, context: WatchVoiceContext? = nil,
+         boundary: String = "Jarvis-\(UUID().uuidString)") {
         self.boundary = boundary
         var body = Data()
 
@@ -19,6 +74,17 @@ struct VoiceMultipart {
             append("\(value)\r\n")
         }
 
+        if let context, !context.metrics.isEmpty || context.calendar != nil || context.location != nil {
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            if let json = try? encoder.encode(context), json.count <= 4096 {
+                append("--\(boundary)\r\n")
+                append("Content-Disposition: form-data; name=\"context\"\r\n")
+                append("Content-Type: application/json; charset=utf-8\r\n\r\n")
+                body.append(json)
+                append("\r\n")
+            }
+        }
         append("--\(boundary)\r\n")
         append("Content-Disposition: form-data; name=\"file\"; filename=\"voice.m4a\"\r\n")
         append("Content-Type: audio/mp4\r\n\r\n")
@@ -32,8 +98,10 @@ final class VoiceAPI: VoiceAPIClient {
     private let baseURL: URL?
     private let token: String
     private let session: URLSession
+    private let context: @MainActor () -> WatchVoiceContext?
 
-    init(baseURL: String, token: String) {
+    init(baseURL: String, token: String, context: @escaping @MainActor () -> WatchVoiceContext? = { nil }) {
+        self.context = context
         let candidate = URL(string: baseURL.trimmingCharacters(in: .whitespacesAndNewlines))
         if let candidate, candidate.scheme?.lowercased() == "https", candidate.host != nil,
            candidate.user == nil, candidate.password == nil, candidate.query == nil, candidate.fragment == nil {
@@ -60,7 +128,7 @@ final class VoiceAPI: VoiceAPIClient {
         }
         try Task.checkCancellation()
         let audio = try Data(contentsOf: file)
-        let multipart = VoiceMultipart(audio: audio, sessionID: sessionID, turn: turn)
+        let multipart = VoiceMultipart(audio: audio, sessionID: sessionID, turn: turn, context: context())
         var request = URLRequest(url: baseURL.appendingPathComponent("voice"))
         request.httpMethod = "POST"
         request.timeoutInterval = 30
@@ -81,6 +149,22 @@ final class VoiceAPI: VoiceAPIClient {
         } catch {
             throw translate(error)
         }
+    }
+
+    func speechAudio(text: String, rate: Float) async throws -> Data {
+        guard let baseURL, !token.isEmpty, !token.contains("\r"), !token.contains("\n"),
+              text.unicodeScalars.count <= 480 else { throw VoiceAPIError.notConfigured }
+        var request = URLRequest(url: baseURL.appendingPathComponent("speech"))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 7
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("1", forHTTPHeaderField: "ngrok-skip-browser-warning")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["text": text, "rate": rate])
+        let (audio, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200, http.mimeType == "audio/mp4",
+              !audio.isEmpty, audio.count <= 600_000 else { throw VoiceAPIError.invalidResponse }
+        return audio
     }
 
     func health() async throws -> String {

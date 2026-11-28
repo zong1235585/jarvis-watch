@@ -129,7 +129,7 @@ protocol ObservableObject: AnyObject {}
     func testSpeech(tuning: Tuning) async {
         guard state == .idle, !testingSpeech else { return }
         testingSpeech = true
-        await speaker.speak("Проверка голоса", rate: Float(tuning.ttsRate))
+        await speaker.speakReply("Привет! Я Джарвис. Я слушаю, о чём поговорим?", rate: Float(tuning.ttsRate))
         testingSpeech = false
     }
 
@@ -209,11 +209,7 @@ protocol ObservableObject: AnyObject {}
     }
 
     private func startFeedback(_ id: UUID) {
-        if tuning.processingSound {
-            feedback.append(repeating(every: tuning.tickInterval, id: id) { [weak self] in
-                await self?.cues.play(.tick)
-            })
-        }
+        if tuning.processingSound { cues.startThinking() }
         feedback.append(repeating(every: tuning.hapticInterval, id: id) { [weak self] in
             self?.cues.haptic(.click)
         })
@@ -246,7 +242,7 @@ protocol ObservableObject: AnyObject {}
                 guard isAt(.speaking, id) else { return }
                 if !reply.speech.isEmpty {
                     mark("tts_started")
-                    await speaker.speak(reply.speech, rate: Float(tuning.ttsRate))
+                    await speaker.speakReply(reply.speech, rate: Float(tuning.ttsRate))
                     guard isAt(.speaking, id) else { return }
                     mark("tts_finished")
                     lastVoiceEnd = clock.now

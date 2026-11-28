@@ -64,9 +64,12 @@ import SwiftUI
 @MainActor private final class TestCues: CuePlaying {
     var tones: [SessionTone] = []
     var haptics: [SessionHaptic] = []
+    var thinkingStarts = 0
+    var isThinking = false
     func play(_ tone: SessionTone) async { tones.append(tone) }
+    func startThinking() { thinkingStarts += 1; isThinking = true }
     func haptic(_ signal: SessionHaptic) { haptics.append(signal) }
-    func stop() {}
+    func stop() { isThinking = false }
 }
 
 @MainActor private final class TestAPI: VoiceAPIClient {
@@ -304,11 +307,25 @@ final class SessionTests: XCTestCase {
         try h.utterance()
         await until { !h.api.requests.isEmpty }
         h.clock.advance(by: 7)
-        await until { h.speaker.lines == ["Секунду"] && h.cues.tones.contains(.tick) }
+        await until { h.speaker.lines == ["Секунду"] }
+        XCTAssertEqual(h.cues.thinkingStarts, 1)
+        XCTAssertTrue(h.cues.isThinking)
         XCTAssertGreaterThan(h.cues.haptics.filter { $0 == .click }.count, 1)
         h.clock.advance(by: 23)
         await until { h.controller.state == .idle && h.api.cancelled }
+        XCTAssertFalse(h.cues.isThinking)
         XCTAssertEqual(h.speaker.lines, ["Секунду", "Сервер не ответил"])
+    }
+
+    @MainActor func testTurningOffProcessingSoundKeepsUploadSilent() async throws {
+        let h = Harness()
+        h.tuning.processingSound = false
+        await h.open()
+        try h.utterance()
+        await until { !h.api.requests.isEmpty }
+        XCTAssertEqual(h.cues.thinkingStarts, 0)
+        h.controller.interrupt()
+        await until { h.api.cancelled }
     }
 
     @MainActor func testSpeakingTapStopsSpeechAndPreventsFollowUp() async throws {

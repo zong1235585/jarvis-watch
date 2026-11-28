@@ -8,7 +8,7 @@ enum CaptureEvent {
     case level(Double), speechStarted, speechEnded(URL), noiseOnly, noSpeechTimeout, interrupted, failed
 }
 
-enum SessionTone { case start, end, error, tick, quietEnd, missed }
+enum SessionTone { case start, end, error, quietEnd, missed }
 enum SessionHaptic { case start, stop, click, success, failure }
 
 @MainActor protocol AudioCapturing: AnyObject {
@@ -20,18 +20,29 @@ enum SessionHaptic { case start, stop, click, success, failure }
 
 @MainActor protocol CuePlaying: AnyObject {
     func play(_ tone: SessionTone) async
+    func startThinking()
     func haptic(_ signal: SessionHaptic)
     func stop()
 }
 
 @MainActor protocol Speaking: AnyObject {
     func speak(_ text: String, rate: Float) async
+    func speakReply(_ text: String, rate: Float) async
     func stop()
+}
+
+extension Speaking {
+    func speakReply(_ text: String, rate: Float) async { await speak(text, rate: rate) }
 }
 
 @MainActor protocol VoiceAPIClient {
     func upload(file: URL, sessionID: UUID, turn: Int) async throws -> VoiceReply
     func health() async throws -> String
+    func speechAudio(text: String, rate: Float) async throws -> Data
+}
+
+extension VoiceAPIClient {
+    func speechAudio(text: String, rate: Float) async throws -> Data { throw VoiceAPIError.notConfigured }
 }
 
 @MainActor protocol SessionClock {

@@ -20,6 +20,14 @@
     <string>$(CURRENT_PROJECT_VERSION)</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>Джарвис записывает голос для отправки на ваш сервер.</string>
+    <key>NSHealthShareUsageDescription</key>
+    <string>С голосовым запросом Джарвис отправит на ваш сервер разрешённые показатели пульса, шагов, расстояния и активной энергии. Модель использует выбранный показатель для ответа на ваш вопрос.</string>
+    <key>NSCalendarsFullAccessUsageDescription</key>
+    <string>Джарвис прочитает названия и время ближайших событий и передаст их с голосом на ваш сервер, чтобы вы могли спросить о расписании.</string>
+    <key>NSLocationWhenInUseUsageDescription</key>
+    <string>Для прогноза погоды рядом с вами Джарвис передаст на ваш сервер координаты района с точностью до 0,1 градуса.</string>
+    <key>NSLocationDefaultAccuracyReduced</key>
+    <true/>
     <key>WKApplication</key>
     <true/>
     <key>WKWatchOnly</key>

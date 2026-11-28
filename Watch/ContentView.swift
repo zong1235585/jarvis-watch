@@ -122,6 +122,7 @@ private struct SettingsPage: View {
     @ObservedObject var controller: SessionController
     @AppStorage("cueMode") private var mode = "tone"
     @AppStorage("processingSound") private var processingSound = true
+    @AppStorage(RussianVoices.defaultsKey) private var voice = RussianVoices.ruslan
     @AppStorage("autoStartOnLaunch") private var autoStart = true
     @AppStorage("extendedRuntime") private var extended = false
     @State private var checking = false
@@ -146,6 +147,13 @@ private struct SettingsPage: View {
                 if !controller.healthStatus.isEmpty {
                     Text(controller.healthStatus).font(.footnote)
                 }
+                ContextSettings()
+                Picker("Голос ответа", selection: $voice) {
+                    Text("Руслан · с ПК").tag(RussianVoices.ruslan)
+                    ForEach(RussianVoices.installed, id: \.identifier) { item in
+                        Text(RussianVoices.label(item)).tag(item.identifier)
+                    }
+                }
                 Button("Тестовая озвучка") {
                     testing = true
                     Task { await controller.testSpeech(tuning: Tuning(defaults: .standard)); testing = false }
@@ -161,6 +169,63 @@ private struct SettingsPage: View {
                 }
             }.padding(.bottom)
         }
+    }
+}
+
+@MainActor
+private struct ContextSettings: View {
+    @AppStorage(WatchContext.healthKey) private var healthEnabled = false
+    @AppStorage(WatchContext.batteryKey) private var batteryEnabled = true
+    @AppStorage(WatchContext.calendarKey) private var calendarEnabled = false
+    @AppStorage(WatchContext.locationKey) private var locationEnabled = false
+
+    var body: some View {
+        Toggle("Отправлять заряд часов", isOn: $batteryEnabled)
+            .onChange(of: batteryEnabled) { _, _ in WatchContext.shared.preferencesChanged() }
+        ContextConsentToggle(label: "Отправлять данные здоровья", enabled: $healthEnabled,
+                             failure: "Проверьте разрешения «Здоровья» и поддержку HealthKit в подписи приложения.",
+                             request: WatchContext.shared.requestHealthAccess)
+        ContextConsentToggle(label: "Отправлять ближайшие события", enabled: $calendarEnabled,
+                             failure: "Откройте настройки конфиденциальности и разрешите доступ к календарям.",
+                             request: WatchContext.shared.requestCalendarAccess)
+        ContextConsentToggle(label: "Отправлять примерный район", enabled: $locationEnabled,
+                             failure: "Разрешите геопозицию при использовании приложения.",
+                             request: WatchContext.shared.requestLocationAccess)
+        Text("Выбранные данные уйдут на ваш сервер с голосом. Календарь передаёт названия и время до 8 событий на сутки. Для погоды район округляется до 0,1°.")
+            .font(.caption2).foregroundStyle(.secondary)
+    }
+}
+
+@MainActor
+private struct ContextConsentToggle: View {
+    let label: String
+    @Binding var enabled: Bool
+    let failure: String
+    let request: () async throws -> Void
+    @State private var requesting = false
+    @State private var failed = false
+
+    var body: some View {
+        Toggle(label, isOn: Binding(get: { enabled }, set: { newValue in
+            failed = false
+            if newValue {
+                requesting = true
+                Task {
+                    defer { requesting = false }
+                    do {
+                        try await request()
+                        enabled = true
+                    } catch {
+                        failed = true
+                    }
+                    WatchContext.shared.preferencesChanged()
+                }
+            } else {
+                enabled = false
+                WatchContext.shared.preferencesChanged()
+            }
+        })).disabled(requesting)
+        if failed { Text(failure).font(.caption2).foregroundStyle(.secondary) }
     }
 }
 

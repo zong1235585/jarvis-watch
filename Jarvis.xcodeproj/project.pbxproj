@@ -74,6 +74,10 @@
 			isa = PBXBuildFile;
 			fileRef = D4143762A69DF233B5BD182B;
 		};
+		0C105DC47D954C3FA83E3C28 = {
+			isa = PBXBuildFile;
+			fileRef = 17895D1C79304F808F37814B;
+		};
 		C336D8AEF95E96A80D1C2914 = {
 			isa = PBXBuildFile;
 			fileRef = 5A6F719CFC803B383DE18E0E;
@@ -302,6 +306,12 @@
 			path = VoiceAPI.swift;
 			sourceTree = "<group>";
 		};
+		17895D1C79304F808F37814B = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = WatchContext.swift;
+			sourceTree = "<group>";
+		};
 		D5CC2FE23116C5342D9489AC = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
@@ -390,6 +400,7 @@
 				B6E8C49D42F8B474DFF1B6CD,
 				654E244CC7429F3817B3D0DF,
 				D4143762A69DF233B5BD182B,
+				17895D1C79304F808F37814B,
 				9B893367EA16C6E6CCB970E3,
 			);
 			path = Watch;
@@ -569,6 +580,7 @@
 				3537AB03EE51C0C58F8B6663,
 				CFEB87028B7EBC86B7EED4EB,
 				BF0501539918495EB2083E6E,
+				0C105DC47D954C3FA83E3C28,
 				DEBDA46369D85E61793E2D25,
 				3CEC5E799FEE4C72B9B200F0,
 			);
@@ -604,8 +616,8 @@
 				SKIP_INSTALL = YES;
 				SWIFT_VERSION = 5.0;
 				CODE_SIGN_STYLE = Automatic;
-				MARKETING_VERSION = 1.0.1;
-				CURRENT_PROJECT_VERSION = 2;
+				MARKETING_VERSION = 1.1.0;
+				CURRENT_PROJECT_VERSION = 3;
 				TARGETED_DEVICE_FAMILY = 4;
 				BUNDLE_PREFIX = local.personal.jarvis;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
@@ -649,6 +661,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = "$(BUNDLE_PREFIX).watchapp";
 				PRODUCT_MODULE_NAME = JarvisWatch;
 				INFOPLIST_FILE = "Config/Info.plist";
+				CODE_SIGN_ENTITLEMENTS = "Config/Watch.entitlements";
 				GENERATE_INFOPLIST_FILE = NO;
 				SKIP_INSTALL = NO;
 			};
@@ -661,6 +674,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = "$(BUNDLE_PREFIX).watchapp";
 				PRODUCT_MODULE_NAME = JarvisWatch;
 				INFOPLIST_FILE = "Config/Info.plist";
+				CODE_SIGN_ENTITLEMENTS = "Config/Watch.entitlements";
 				GENERATE_INFOPLIST_FILE = NO;
 				SKIP_INSTALL = NO;
 			};
@@ -676,8 +690,8 @@
 				SKIP_INSTALL = YES;
 				SWIFT_VERSION = 5.0;
 				CODE_SIGN_STYLE = Automatic;
-				MARKETING_VERSION = 1.0.1;
-				CURRENT_PROJECT_VERSION = 2;
+				MARKETING_VERSION = 1.1.0;
+				CURRENT_PROJECT_VERSION = 3;
 				TARGETED_DEVICE_FAMILY = 4;
 				BUNDLE_PREFIX = local.personal.jarvis;
 				DEBUG_INFORMATION_FORMAT = dwarf;
