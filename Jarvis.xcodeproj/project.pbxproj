@@ -78,6 +78,14 @@
 			isa = PBXBuildFile;
 			fileRef = 17895D1C79304F808F37814B;
 		};
+		F1A2B3C4D5E60718293A4B5D = {
+			isa = PBXBuildFile;
+			fileRef = F1A2B3C4D5E60718293A4B5C;
+		};
+		F2B3C4D5E6F708192A3B4C5E = {
+			isa = PBXBuildFile;
+			fileRef = F2B3C4D5E6F708192A3B4C5D;
+		};
 		C336D8AEF95E96A80D1C2914 = {
 			isa = PBXBuildFile;
 			fileRef = 5A6F719CFC803B383DE18E0E;
@@ -336,6 +344,18 @@
 			path = VoiceAPITests.swift;
 			sourceTree = "<group>";
 		};
+		F1A2B3C4D5E60718293A4B5C = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = PhoneDialer.swift;
+			sourceTree = "<group>";
+		};
+		F2B3C4D5E6F708192A3B4C5D = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = PhoneDialerTests.swift;
+			sourceTree = "<group>";
+		};
 		0BC700CF0CFC961852131873 = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -401,6 +421,7 @@
 				654E244CC7429F3817B3D0DF,
 				D4143762A69DF233B5BD182B,
 				17895D1C79304F808F37814B,
+				F1A2B3C4D5E60718293A4B5C,
 				9B893367EA16C6E6CCB970E3,
 			);
 			path = Watch;
@@ -437,6 +458,7 @@
 				109BA479F392AECE33E0060A,
 				76D2BA98873CAFF0B8F9C3EE,
 				FA6D12FC15A4E62C235A428A,
+				F2B3C4D5E6F708192A3B4C5D,
 			);
 			path = Tests;
 			sourceTree = "<group>";
@@ -558,6 +580,7 @@
 				FE7F441E81772C0E3E2D300B,
 				43FA2FD0A5A11240E43E60E0,
 				A72653C785557A428C737A15,
+				F2B3C4D5E6F708192A3B4C5E,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -583,6 +606,7 @@
 				0C105DC47D954C3FA83E3C28,
 				DEBDA46369D85E61793E2D25,
 				3CEC5E799FEE4C72B9B200F0,
+				F1A2B3C4D5E60718293A4B5D,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -616,8 +640,8 @@
 				SKIP_INSTALL = YES;
 				SWIFT_VERSION = 5.0;
 				CODE_SIGN_STYLE = Automatic;
-				MARKETING_VERSION = 1.1.0;
-				CURRENT_PROJECT_VERSION = 3;
+				MARKETING_VERSION = 1.2.0;
+				CURRENT_PROJECT_VERSION = 4;
 				TARGETED_DEVICE_FAMILY = 4;
 				BUNDLE_PREFIX = local.personal.jarvis;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
@@ -690,8 +714,8 @@
 				SKIP_INSTALL = YES;
 				SWIFT_VERSION = 5.0;
 				CODE_SIGN_STYLE = Automatic;
-				MARKETING_VERSION = 1.1.0;
-				CURRENT_PROJECT_VERSION = 3;
+				MARKETING_VERSION = 1.2.0;
+				CURRENT_PROJECT_VERSION = 4;
 				TARGETED_DEVICE_FAMILY = 4;
 				BUNDLE_PREFIX = local.personal.jarvis;
 				DEBUG_INFORMATION_FORMAT = dwarf;

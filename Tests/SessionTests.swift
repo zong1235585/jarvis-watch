@@ -95,16 +95,44 @@ import SwiftUI
     func health() async throws -> String { "connected" }
 }
 
+@MainActor private final class TestPhoneCaller: PhoneCalling {
+    var contactsResult: ContactsLoadResult = .authorized([])
+    var dialedURLs: [URL] = []
+    var dialResult = true
+
+    func loadContacts() async -> ContactsLoadResult { contactsResult }
+    func dial(url: URL) async -> Bool {
+        dialedURLs.append(url)
+        return dialResult
+    }
+}
+
+@MainActor private final class FollowupBox {
+    var values: [Bool] = []
+}
+
 @MainActor private final class Harness {
     let audio = TestAudio()
     let clock = ManualClock()
     let speaker = TestSpeaker()
     let cues = TestCues()
     let api = TestAPI()
+    let caller = TestPhoneCaller()
+    let followupBox = FollowupBox()
+    var callFollowups: [Bool] { followupBox.values }
     var tuning = Tuning()
     let controller: SessionController
     init() {
-        controller = SessionController(audio: audio, speaker: speaker, cues: cues, api: api, clock: clock)
+        let box = followupBox
+        controller = SessionController(
+            audio: audio,
+            speaker: speaker,
+            cues: cues,
+            api: api,
+            clock: clock,
+            caller: caller,
+            onCallFollowup: { box.values.append($0) }
+        )
         tuning.cueToRecordDelay = 0
         tuning.tail = 0
     }
@@ -119,9 +147,14 @@ import SwiftUI
         audio.handle?(.speechEnded(file))
         return file
     }
-    func response(_ status: String, speech: String, listen: Bool) throws {
-        let json: [String: Any] = ["status": status, "transcript": "фраза", "speech": speech,
+    func response(_ status: String, speech: String, listen: Bool,
+                  transcript: String = "фраза",
+                  action: (type: String, target: String)? = nil) throws {
+        var json: [String: Any] = ["status": status, "transcript": transcript, "speech": speech,
                                    "listen": listen, "timings": ["stt_ms": 5, "llm_ms": 12]]
+        if let action {
+            json["action"] = ["type": action.type, "target": action.target]
+        }
         api.reply = try JSONDecoder().decode(VoiceReply.self, from: JSONSerialization.data(withJSONObject: json))
     }
 }
@@ -356,6 +389,70 @@ final class SessionTests: XCTestCase {
         h.clock.advance(by: 0.4)
         await until { h.controller.turn == 2 }
         h.controller.interrupt()
+    }
+
+    @MainActor func testCallActionSingleMatchSpeaksLocallyAndDialsTelURL() async throws {
+        let h = Harness()
+        h.caller.contactsResult = .authorized([
+            DialContact(displayName: "Папа", givenName: "Папа",
+                        phones: [DialPhone(label: "мобильный", number: "+7 (999) 111-22-33")]),
+        ])
+        try h.response("ok", speech: "Для звонков обновите приложение на часах.", listen: false,
+                       transcript: "Позвони папе", action: ("call", "папе"))
+        await h.open()
+        try h.utterance()
+        await until { h.controller.state == .idle }
+        XCTAssertEqual(h.speaker.lines, ["Звоню: Папа."])
+        XCTAssertEqual(h.controller.speech, "Звоню: Папа.")
+        XCTAssertEqual(h.caller.dialedURLs.map(\.absoluteString), ["tel:+79991112233"])
+    }
+
+    @MainActor func testCallActionAmbiguousContactsResolvesOnFollowupTurn() async throws {
+        let h = Harness()
+        h.caller.contactsResult = .authorized([
+            DialContact(id: "1", displayName: "Саня Горовой", givenName: "Саня", familyName: "Горовой",
+                        phones: [DialPhone(number: "+79992223344")]),
+            DialContact(id: "2", displayName: "Саня Иванов", givenName: "Саня", familyName: "Иванов",
+                        phones: [DialPhone(number: "+79995556677")]),
+        ])
+        try h.response("ok", speech: "Для звонков обновите приложение на часах.", listen: false,
+                       transcript: "Позвони Сане", action: ("call", "Сане"))
+        await h.open()
+        try h.utterance()
+        await until { h.controller.state == .waitingSpeech && h.controller.turn == 2 }
+        XCTAssertTrue(h.speaker.lines[0].contains("Нашла два контакта"))
+        XCTAssertTrue(h.callFollowups.contains(true))
+
+        try h.response("ok", speech: "", listen: false, transcript: "Горовому")
+        try h.utterance()
+        await until { h.controller.state == .idle }
+        XCTAssertEqual(h.speaker.lines.last, "Звоню: Саня Горовой.")
+        XCTAssertEqual(h.caller.dialedURLs.map(\.absoluteString), ["tel:+79992223344"])
+        XCTAssertEqual(h.callFollowups.last, false)
+    }
+
+    @MainActor func testCallActionDeniedContactsSpeaksPermissionHint() async throws {
+        let h = Harness()
+        h.caller.contactsResult = .accessDenied
+        try h.response("ok", speech: "Обновите", listen: false,
+                       transcript: "Позвони маме", action: ("call", "маме"))
+        await h.open()
+        try h.utterance()
+        await until { h.controller.state == .idle }
+        XCTAssertEqual(h.speaker.lines, ["Разрешите доступ к контактам на часах в настройках."])
+        XCTAssertTrue(h.caller.dialedURLs.isEmpty)
+    }
+
+    @MainActor func testCallActionDialFailureShowsError() async throws {
+        let h = Harness()
+        h.caller.dialResult = false
+        try h.response("ok", speech: "Обновите", listen: false,
+                       transcript: "Позвони +7 999 000 11 22", action: ("call", "+7 999 000 11 22"))
+        await h.open()
+        try h.utterance()
+        await until { h.controller.state == .idle }
+        XCTAssertEqual(h.controller.lastError, "Не удалось открыть звонок")
+        XCTAssertEqual(h.caller.dialedURLs.map(\.absoluteString), ["tel:+79990001122"])
     }
 }
 

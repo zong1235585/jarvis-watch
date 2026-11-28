@@ -17,22 +17,42 @@ struct VoiceTimings: Decodable, Equatable, Sendable {
     }
 }
 
+struct ClientAction: Decodable, Equatable, Sendable {
+    var type = ""
+    var target = ""
+
+    private enum CodingKeys: String, CodingKey { case type, target }
+
+    init(type: String = "", target: String = "") {
+        self.type = type
+        self.target = target
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        type = try values.decodeIfPresent(String.self, forKey: .type) ?? ""
+        target = try values.decodeIfPresent(String.self, forKey: .target) ?? ""
+    }
+}
+
 struct VoiceReply: Decodable, Equatable, Sendable {
     var status = ""
     var transcript = ""
     var speech = ""
     var listen = false
     var timings = VoiceTimings()
+    var action: ClientAction? = nil
 
-    private enum CodingKeys: String, CodingKey { case status, transcript, speech, listen, timings }
+    private enum CodingKeys: String, CodingKey { case status, transcript, speech, listen, timings, action }
 
     init(status: String, transcript: String = "", speech: String = "", listen: Bool = false,
-         timings: VoiceTimings = .init()) {
+         timings: VoiceTimings = .init(), action: ClientAction? = nil) {
         self.status = status
         self.transcript = transcript
         self.speech = speech
         self.listen = listen
         self.timings = timings
+        self.action = action
     }
 
     init(from decoder: Decoder) throws {
@@ -42,6 +62,7 @@ struct VoiceReply: Decodable, Equatable, Sendable {
         speech = try values.decodeIfPresent(String.self, forKey: .speech) ?? ""
         listen = try values.decodeIfPresent(Bool.self, forKey: .listen) ?? false
         timings = try values.decodeIfPresent(VoiceTimings.self, forKey: .timings) ?? .init()
+        action = try values.decodeIfPresent(ClientAction.self, forKey: .action)
     }
 }
 

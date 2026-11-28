@@ -21,9 +21,11 @@ struct WatchVoiceContext: Encodable {
     let metrics: [String: WatchMetric]
     var calendar: WatchCalendar? = nil
     var location: WatchLocation? = nil
+    var callFollowup: Bool? = nil
 
     enum CodingKeys: String, CodingKey {
         case timeZone = "time_zone", metrics, calendar, location
+        case callFollowup = "call_followup"
     }
 }
 
@@ -74,7 +76,8 @@ struct VoiceMultipart {
             append("\(value)\r\n")
         }
 
-        if let context, !context.metrics.isEmpty || context.calendar != nil || context.location != nil {
+        if let context, !context.metrics.isEmpty || context.calendar != nil
+            || context.location != nil || context.callFollowup == true {
             let encoder = JSONEncoder()
             encoder.dateEncodingStrategy = .iso8601
             if let json = try? encoder.encode(context), json.count <= 4096 {

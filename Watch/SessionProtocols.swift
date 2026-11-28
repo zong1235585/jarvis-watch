@@ -45,6 +45,16 @@ extension VoiceAPIClient {
     func speechAudio(text: String, rate: Float) async throws -> Data { throw VoiceAPIError.notConfigured }
 }
 
+@MainActor protocol PhoneCalling: AnyObject {
+    func loadContacts() async -> ContactsLoadResult
+    func dial(url: URL) async -> Bool
+    func setURLOpener(_ opener: (@MainActor (URL) async -> Bool)?)
+}
+
+extension PhoneCalling {
+    func setURLOpener(_ opener: (@MainActor (URL) async -> Bool)?) {}
+}
+
 @MainActor protocol SessionClock {
     var now: TimeInterval { get }
     func sleep(until deadline: TimeInterval) async throws

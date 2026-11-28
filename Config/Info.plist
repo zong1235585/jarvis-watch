@@ -26,6 +26,8 @@
     <string>Джарвис прочитает названия и время ближайших событий и передаст их с голосом на ваш сервер, чтобы вы могли спросить о расписании.</string>
     <key>NSLocationWhenInUseUsageDescription</key>
     <string>Для прогноза погоды рядом с вами Джарвис передаст на ваш сервер координаты района с точностью до 0,1 градуса.</string>
+    <key>NSContactsUsageDescription</key>
+    <string>Джарвис ищет имя контакта только на часах, чтобы позвонить по вашему голосовому запросу.</string>
     <key>NSLocationDefaultAccuracyReduced</key>
     <true/>
     <key>WKApplication</key>

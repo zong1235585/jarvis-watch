@@ -1,4 +1,7 @@
 import CoreLocation
+#if canImport(Contacts)
+import Contacts
+#endif
 import EventKit
 import Foundation
 import HealthKit
@@ -12,6 +15,8 @@ final class WatchContext: NSObject, @preconcurrency CLLocationManagerDelegate {
     static let batteryKey = "sendWatchBatteryWithVoice"
     static let calendarKey = "sendCalendarWithVoice"
     static let locationKey = "sendApproximateLocationWithVoice"
+    static let contactsKey = "allowContactsForCalls"
+    private var pendingCallFollowup = false
     private let store = HKHealthStore.isHealthDataAvailable() ? HKHealthStore() : nil
     private let device = WKInterfaceDevice.current()
     private let calendarReader = CalendarReader()
@@ -51,6 +56,39 @@ final class WatchContext: NSObject, @preconcurrency CLLocationManagerDelegate {
 
     func requestCalendarAccess() async throws {
         guard try await calendarReader.requestAccess() else { throw ContextError.unavailable }
+    }
+
+    func requestContactsAccess() async throws {
+        #if canImport(Contacts)
+        let store = CNContactStore()
+        let granted = try await store.requestAccess(for: .contacts)
+        guard granted || Self.isContactsAuthorizedStatus(CNContactStore.authorizationStatus(for: .contacts)) else {
+            throw ContextError.unavailable
+        }
+        #else
+        throw ContextError.unavailable
+        #endif
+    }
+
+    #if canImport(Contacts)
+    static func isContactsAuthorizedStatus(_ status: CNAuthorizationStatus) -> Bool {
+        if status == .authorized { return true }
+        if #available(watchOS 11.0, *), status == .limited { return true }
+        return false
+    }
+    #endif
+
+    func syncContactsPreference() {
+        #if canImport(Contacts)
+        if UserDefaults.standard.object(forKey: Self.contactsKey) == nil,
+           Self.isContactsAuthorizedStatus(CNContactStore.authorizationStatus(for: .contacts)) {
+            UserDefaults.standard.set(true, forKey: Self.contactsKey)
+        }
+        #endif
+    }
+
+    func setCallFollowup(_ active: Bool) {
+        pendingCallFollowup = active
     }
 
     func requestLocationAccess() async throws {
@@ -102,6 +140,7 @@ final class WatchContext: NSObject, @preconcurrency CLLocationManagerDelegate {
 
     func sessionChanged(active: Bool) {
         sessionActive = active
+        if !active { pendingCallFollowup = false }
         preferencesChanged()
     }
 
@@ -164,9 +203,10 @@ final class WatchContext: NSObject, @preconcurrency CLLocationManagerDelegate {
         }
         let events = UserDefaults.standard.bool(forKey: Self.calendarKey)
             && EKEventStore.authorizationStatus(for: .event) == .fullAccess ? agenda : nil
-        guard !metrics.isEmpty || watchLocation != nil || events != nil else { return nil }
+        guard !metrics.isEmpty || watchLocation != nil || events != nil || pendingCallFollowup else { return nil }
         return WatchVoiceContext(timeZone: calendar.timeZone.identifier, metrics: metrics,
-                                 calendar: events, location: watchLocation)
+                                 calendar: events, location: watchLocation,
+                                 callFollowup: pendingCallFollowup ? true : nil)
     }
 
     private func refreshHealth(at now: Date) {

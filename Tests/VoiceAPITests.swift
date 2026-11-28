@@ -70,7 +70,22 @@ final class VoiceAPITests: XCTestCase {
     func testMissingStatusAndMalformedJSONBehaveDifferently() throws {
         let missingStatus = try JSONDecoder().decode(VoiceReply.self, from: Data("{}".utf8))
         XCTAssertEqual(missingStatus.status, "")
+        XCTAssertNil(missingStatus.action)
         XCTAssertThrowsError(try JSONDecoder().decode(VoiceReply.self, from: Data("not JSON".utf8)))
+    }
+
+    func testDecodeClientCallActionAndCallFollowupContext() throws {
+        let json = #"{"status":"ok","transcript":"Позвони папе","speech":"Обновите","listen":false,"action":{"type":"call","target":"папе"}}"#
+        let reply = try JSONDecoder().decode(VoiceReply.self, from: Data(json.utf8))
+        XCTAssertEqual(reply.action, ClientAction(type: "call", target: "папе"))
+
+        let followup = WatchVoiceContext(timeZone: "Europe/Moscow", metrics: [:], callFollowup: true)
+        let multipart = VoiceMultipart(audio: Data([1, 2]), sessionID: UUID(), turn: 2,
+                                       context: followup, boundary: "CallFollowup")
+        let body = String(decoding: multipart.data, as: UTF8.self)
+        let contextLine = try XCTUnwrap(body.components(separatedBy: "\r\n").first { $0.hasPrefix("{") })
+        let record = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contextLine.utf8)) as? [String: Any])
+        XCTAssertEqual(record["call_followup"] as? Bool, true)
     }
 
     func testMultipartHasExactFieldsBoundaryAndUnmodifiedBinaryPayload() throws {

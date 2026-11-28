@@ -9,15 +9,21 @@ struct JarvisApp: App {
         let audio = AudioCapture()
         let runtime = RuntimeSupport()
         let api = Config.api
-        let session = SessionController(audio: audio, speaker: Speaker(engine: audio.engine, api: api),
-                                       cues: audio.cuePlayer, api: api) { active in
-            WatchContext.shared.sessionChanged(active: active)
-            if active {
-                if Tuning(defaults: .standard).extendedRuntime { runtime.start() }
-            } else {
-                runtime.stop()
-            }
-        }
+        let session = SessionController(
+            audio: audio,
+            speaker: Speaker(engine: audio.engine, api: api),
+            cues: audio.cuePlayer,
+            api: api,
+            onSessionActive: { active in
+                WatchContext.shared.sessionChanged(active: active)
+                if active {
+                    if Tuning(defaults: .standard).extendedRuntime { runtime.start() }
+                } else {
+                    runtime.stop()
+                }
+            },
+            onCallFollowup: { WatchContext.shared.setCallFollowup($0) }
+        )
         runtime.onExpiration = { [weak session] in session?.interrupt() }
         _controller = StateObject(wrappedValue: session)
     }

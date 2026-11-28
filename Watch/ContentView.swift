@@ -26,6 +26,7 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var phase
     @Environment(\.isLuminanceReduced) private var dimmed
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.openURL) private var openURL
     @State private var page = 0
     @State private var foregroundLaunch = ForegroundLaunch()
 
@@ -43,6 +44,16 @@ struct ContentView: View {
                     debugPage.tag(2)
                 }
                 .tabViewStyle(.page)
+            }
+        }
+        .onAppear {
+            let open = openURL
+            controller.setURLOpener { url in
+                await withCheckedContinuation { continuation in
+                    open(url) { accepted in
+                        continuation.resume(returning: accepted)
+                    }
+                }
             }
         }
         .onChange(of: phase, initial: true) { _, _ in activate() }
@@ -178,6 +189,7 @@ private struct ContextSettings: View {
     @AppStorage(WatchContext.batteryKey) private var batteryEnabled = true
     @AppStorage(WatchContext.calendarKey) private var calendarEnabled = false
     @AppStorage(WatchContext.locationKey) private var locationEnabled = false
+    @AppStorage(WatchContext.contactsKey) private var contactsEnabled = false
 
     var body: some View {
         Toggle("Отправлять заряд часов", isOn: $batteryEnabled)
@@ -191,7 +203,11 @@ private struct ContextSettings: View {
         ContextConsentToggle(label: "Отправлять примерный район", enabled: $locationEnabled,
                              failure: "Разрешите геопозицию при использовании приложения.",
                              request: WatchContext.shared.requestLocationAccess)
-        Text("Выбранные данные уйдут на ваш сервер с голосом. Календарь передаёт названия и время до 8 событий на сутки. Для погоды район округляется до 0,1°.")
+        ContextConsentToggle(label: "Звонки по контактам", enabled: $contactsEnabled,
+                             failure: "Разрешите доступ к контактам в настройках конфиденциальности.",
+                             request: WatchContext.shared.requestContactsAccess)
+            .onAppear { WatchContext.shared.syncContactsPreference() }
+        Text("Выбранные данные датчиков, календаря и района уходят на ваш сервер с голосом. Контакты остаются только на часах и на сервер не передаются.")
             .font(.caption2).foregroundStyle(.secondary)
     }
 }

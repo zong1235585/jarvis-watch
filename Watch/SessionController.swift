@@ -22,7 +22,9 @@ protocol ObservableObject: AnyObject {}
     private let cues: any CuePlaying
     private let api: any VoiceAPIClient
     private let clock: any SessionClock
+    private let caller: any PhoneCalling
     private let onSessionActive: (Bool) -> Void
+    private let onCallFollowup: (Bool) -> Void
     private var tuning = Tuning()
     private var sessionID: UUID?
     private var activeFile: URL?
@@ -34,16 +36,26 @@ protocol ObservableObject: AnyObject {}
     private var speakingFiller = false
     private var lastVoiceEnd: TimeInterval?
     private var testingSpeech = false
+    private var pendingCall: PendingCallState?
+    private var callRetries = 0
 
     init(audio: any AudioCapturing, speaker: any Speaking, cues: any CuePlaying,
          api: any VoiceAPIClient, clock: any SessionClock = SystemSessionClock(),
-         onSessionActive: @escaping (Bool) -> Void = { _ in }) {
+         caller: (any PhoneCalling)? = nil,
+         onSessionActive: @escaping (Bool) -> Void = { _ in },
+         onCallFollowup: @escaping (Bool) -> Void = { _ in }) {
         self.audio = audio
         self.speaker = speaker
         self.cues = cues
         self.api = api
         self.clock = clock
+        self.caller = caller ?? SystemPhoneCaller()
         self.onSessionActive = onSessionActive
+        self.onCallFollowup = onCallFollowup
+    }
+
+    func setURLOpener(_ opener: (@MainActor (URL) async -> Bool)?) {
+        caller.setURLOpener(opener)
     }
 
     func tap(tuning: Tuning) {
@@ -61,6 +73,7 @@ protocol ObservableObject: AnyObject {}
         testingSpeech = false
         self.tuning = tuning
         lastVoiceEnd = nil
+        clearPendingCall()
         let id = UUID()
         sessionID = id
         turn = 1
@@ -230,8 +243,16 @@ protocol ObservableObject: AnyObject {}
 
     private func accept(_ reply: VoiceReply, id: UUID) {
         transcript = reply.transcript
-        speech = reply.speech
         timeline.serverTimings = reply.timings
+        if pendingCall != nil {
+            handlePendingCallReply(reply, id: id)
+            return
+        }
+        if reply.status == "ok", let action = reply.action, action.type == "call" {
+            handleCallAction(target: action.target, id: id)
+            return
+        }
+        speech = reply.speech
         switch reply.status {
         case "empty": end(.quietEnd)
         case "error": fail(speech.isEmpty ? "Что-то пошло не так" : speech)
@@ -261,6 +282,182 @@ protocol ObservableObject: AnyObject {}
             }
         default: fail("Что-то пошло не так")
         }
+    }
+
+    private func handleCallAction(target: String, id: UUID) {
+        clearPendingCall()
+        let trimmed = target.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let direct = PhoneMatcher.directNumberTarget(trimmed),
+           let url = PhoneMatcher.telURL(for: direct.sanitized) {
+            state = .speaking
+            cues.haptic(.success)
+            stageTask = Task {
+                await performDial(spoken: "Звоню на номер \(direct.display).", url: url, id: id)
+            }
+            return
+        }
+        guard !trimmed.isEmpty else {
+            state = .speaking
+            cues.haptic(.success)
+            stageTask = Task {
+                await finishLocalSpeech("Кому позвонить?", endTone: .end, id: id)
+            }
+            return
+        }
+
+        state = .speaking
+        cues.haptic(.success)
+        stageTask = Task {
+            guard isAt(.speaking, id) else { return }
+            let loadResult = await caller.loadContacts()
+            guard isAt(.speaking, id) else { return }
+            switch loadResult {
+            case .disabledInSettings:
+                await finishLocalSpeech("Звонки по контактам выключены в настройках Джарвиса.", endTone: .end, id: id)
+            case .accessDenied:
+                await finishLocalSpeech("Разрешите доступ к контактам на часах в настройках.", endTone: .end, id: id)
+            case .authorized(let contacts):
+                let match = PhoneMatcher.resolve(target: trimmed, contacts: contacts)
+                let spoken = CallPromptFormatter.prompt(for: match, target: trimmed)
+                switch match {
+                case .emptyTarget, .notFound:
+                    await finishLocalSpeech(spoken, endTone: .end, id: id)
+                case .directNumber(_, let sanitized), .dial(_, let sanitized):
+                    guard let url = PhoneMatcher.telURL(for: sanitized) else {
+                        fail("Некорректный номер")
+                        return
+                    }
+                    await performDial(spoken: spoken, url: url, id: id)
+                case .ambiguousContacts(let candidates):
+                    pendingCall = .chooseContact(candidates)
+                    callRetries = 0
+                    onCallFollowup(true)
+                    await askCallFollowup(spoken: spoken, id: id)
+                case .ambiguousNumbers(let contact, let phones):
+                    pendingCall = .chooseNumber(contact, phones)
+                    callRetries = 0
+                    onCallFollowup(true)
+                    await askCallFollowup(spoken: spoken, id: id)
+                }
+            }
+        }
+    }
+
+    private func handlePendingCallReply(_ reply: VoiceReply, id: UUID) {
+        guard let pending = pendingCall else { return }
+        switch reply.status {
+        case "empty":
+            clearPendingCall()
+            end(.quietEnd)
+        case "error":
+            clearPendingCall()
+            speech = reply.speech
+            fail(speech.isEmpty ? "Что-то пошло не так" : speech)
+        case "ok", "end":
+            state = .speaking
+            cues.haptic(.success)
+            stageTask = Task {
+                guard isAt(.speaking, id) else { return }
+                switch PendingCallResolution.resolve(reply.transcript, for: pending) {
+                case .cancelled:
+                    clearPendingCall()
+                    await finishLocalSpeech("Хорошо, отменила.", endTone: .end, id: id)
+                case .dial(let contact, let sanitized):
+                    clearPendingCall()
+                    guard let url = PhoneMatcher.telURL(for: sanitized) else {
+                        fail("Некорректный номер")
+                        return
+                    }
+                    await performDial(spoken: "Звоню: \(contact.displayName).", url: url, id: id)
+                case .needNumberChoice(let contact, let phones):
+                    pendingCall = .chooseNumber(contact, phones)
+                    callRetries = 0
+                    onCallFollowup(true)
+                    let prompt = CallPromptFormatter.prompt(for: .ambiguousNumbers(contact, phones),
+                                                          target: contact.displayName)
+                    await askCallFollowup(spoken: prompt, id: id)
+                case .notUnderstood:
+                    if callRetries == 0 && reply.status == "ok" {
+                        callRetries = 1
+                        onCallFollowup(true)
+                        let retryPrompt: String
+                        switch pending {
+                        case .chooseContact:
+                            retryPrompt = "Не поняла. Назовите фамилию, номер по счёту или скажите «отмена»."
+                        case .chooseNumber:
+                            retryPrompt = "Не поняла. Назовите тип номера, номер по счёту или «отмена»."
+                        }
+                        await askCallFollowup(spoken: retryPrompt, id: id)
+                    } else {
+                        clearPendingCall()
+                        await finishLocalSpeech("Не поняла выбор, звонок отменён.", endTone: .end, id: id)
+                    }
+                }
+            }
+        default:
+            clearPendingCall()
+            fail("Что-то пошло не так")
+        }
+    }
+
+    private func performDial(spoken: String, url: URL, id: UUID) async {
+        guard isAt(.speaking, id) else { return }
+        speech = spoken
+        if !spoken.isEmpty {
+            mark("tts_started")
+            await speaker.speakReply(spoken, rate: Float(tuning.ttsRate))
+            guard isAt(.speaking, id) else { return }
+            mark("tts_finished")
+            lastVoiceEnd = clock.now
+        }
+        audio.stop()
+        cues.stop()
+        let accepted = await caller.dial(url: url)
+        guard isAt(.speaking, id) else { return }
+        if accepted {
+            mark("call_started")
+            reset()
+        } else {
+            fail("Не удалось открыть звонок")
+        }
+    }
+
+    private func askCallFollowup(spoken: String, id: UUID) async {
+        guard isAt(.speaking, id) else { return }
+        speech = spoken
+        if !spoken.isEmpty {
+            mark("tts_started")
+            await speaker.speakReply(spoken, rate: Float(tuning.ttsRate))
+            guard isAt(.speaking, id) else { return }
+            mark("tts_finished")
+            lastVoiceEnd = clock.now
+        }
+        if tailDeadline > clock.now {
+            do { try await clock.sleep(until: tailDeadline) }
+            catch { return }
+        }
+        guard isAt(.speaking, id) else { return }
+        turn += 1
+        openWindow()
+    }
+
+    private func finishLocalSpeech(_ text: String, endTone: SessionTone = .end, id: UUID) async {
+        guard isAt(.speaking, id) else { return }
+        speech = text
+        if !text.isEmpty {
+            mark("tts_started")
+            await speaker.speakReply(text, rate: Float(tuning.ttsRate))
+            guard isAt(.speaking, id) else { return }
+            mark("tts_finished")
+            lastVoiceEnd = clock.now
+        }
+        end(endTone)
+    }
+
+    private func clearPendingCall() {
+        pendingCall = nil
+        callRetries = 0
+        onCallFollowup(false)
     }
 
     private func end(_ tone: SessionTone = .end) {
@@ -354,6 +551,7 @@ protocol ObservableObject: AnyObject {}
         sessionLimit = nil
         cancelStage()
         audio.stop()
+        clearPendingCall()
         level = 0
         mark("session_finished")
         state = .idle
