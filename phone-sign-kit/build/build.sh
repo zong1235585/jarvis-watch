@@ -74,7 +74,15 @@ compile_app() {
         done
     )
     command -v ldid >/dev/null || brew install ldid
-    (cd "$store" && make build && make fakesign ipa) > "$job/logs/xcode.log" 2>&1 || {
+    (
+        cd "$store" || exit 1
+        make build || exit 1
+        # Xcode enumerates synchronized resources before this IPA is generated.
+        # The release source archive omits its prebuilt placeholder.
+        unzip -tq AltStore/Resources/SideBackup.ipa || exit 1
+        cp AltStore/Resources/SideBackup.ipa SideStore.xcarchive/Products/Applications/SideStore.app/ || exit 1
+        make fakesign ipa
+    ) > "$job/logs/xcode.log" 2>&1 || {
         tail -n 150 "$job/logs/xcode.log" >&2
         exit 1
     }
