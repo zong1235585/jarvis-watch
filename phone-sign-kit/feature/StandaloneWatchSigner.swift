@@ -31,13 +31,13 @@ enum StandaloneWatchSigner {
         let team = try await AuthManager.shared.getAuthenticatedTeam()
         try await ALTAppleAPI.shared.registerWatch(name: "Apple Watch", udid: udid, team: team, session: session)
 
-        func profile(for preferredID: String, name: String) async throws -> ALTProvisioningProfile {
+        func profile(for preferredID: String, name: String, healthKit: Bool = false) async throws -> ALTProvisioningProfile {
             // Remember a confirmed collision so future renewals preserve the installed identity.
             let preference = "StandaloneWatchIDFallback." + team.identifier + "." + preferredID
             let fallbackID = preferredID + "." + team.identifier
             func fetch(_ id: String) async throws -> ALTProvisioningProfile {
                 let value = try await ALTAppleAPI.shared.watchProfile(bundleID: id, name: name, team: team,
-                                                                      session: session, distinguishIDConflict: true)
+                                                                      session: session, distinguishIDConflict: true, healthKit: healthKit)
                 try WatchBundleSupport.validate(value, bundleID: id, teamID: team.identifier, udid: udid, allowIOSFamily: true)
                 return value
             }
@@ -55,7 +55,8 @@ enum StandaloneWatchSigner {
             return value
         }
 
-        let root = try await profile(for: payload.app.bundleIdentifier, name: "Jarvis Watch App")
+        let root = try await profile(for: payload.app.bundleIdentifier, name: "Jarvis Watch App",
+                                     healthKit: payload.requiresHealthKit)
         let widgetID = try WatchBundleSupport.identifier(payload.widget.bundleIdentifier,
                                                          from: payload.app.bundleIdentifier, to: root.bundleIdentifier)
         let widget = try await profile(for: widgetID, name: "Jarvis Watch Widget")

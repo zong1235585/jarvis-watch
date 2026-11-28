@@ -60,16 +60,16 @@ final class StandaloneWatchPayloadTests: XCTestCase {
         return try KeyStore(p12Data: Data(contentsOf: p12), password: "fixture")
     }
 
-    private func profile(_ id: String, allowedCertificates: [Data]) throws -> ProvisioningProfile {
+    private func profile(_ id: String, allowedCertificates: [Data], healthKit: Bool = false) throws -> ProvisioningProfile {
         // Offline parser fixture, never used by the production portal transport.
+        var permissions: [String: Any] = ["application-identifier": team.identifier + "." + id,
+            "get-task-allow": true, "com.apple.developer.team-identifier": team.identifier]
+        if healthKit { permissions["com.apple.developer.healthkit"] = true }
         let values: [String: Any] = [
             "Name": "Offline fixture", "UUID": UUID().uuidString, "Platform": ["iOS"],
             "TeamIdentifier": [team.identifier], "TeamName": "Offline", "CreationDate": Date(),
             "ExpirationDate": Date().addingTimeInterval(3600), "ProvisionedDevices": [udid],
-            "DeveloperCertificates": allowedCertificates, "Entitlements": [
-                "application-identifier": team.identifier + "." + id, "get-task-allow": true,
-                "com.apple.developer.team-identifier": team.identifier,
-            ],
+            "DeveloperCertificates": allowedCertificates, "Entitlements": permissions,
         ]
         let xml = try PropertyListSerialization.data(fromPropertyList: values, format: .xml, options: 0)
         return try ProvisioningProfile(data: Data("offline-parser-fixture".utf8) + xml)
@@ -82,14 +82,23 @@ final class StandaloneWatchPayloadTests: XCTestCase {
         let resource = url.appendingPathComponent("JarvisPrivate.plist")
         let contents = Data("fixture for a resource that must be sealed".utf8)
         try contents.write(to: resource)
+        let initialApp = try XCTUnwrap(AppBundle(fileURL: url))
+        try initialApp.updateInfoPlist(with: ["NSHealthShareUsageDescription": "Read selected activity metrics."])
         let payload = try StandaloneWatchPayload(at: url)
         let identity = try makeIdentity(in: root)
         let cert = try XCTUnwrap(identity.certificate.data)
         let appID = payload.app.bundleIdentifier + "." + team.identifier
         let widgetID = try WatchBundleSupport.identifier(payload.widget.bundleIdentifier, from: payload.app.bundleIdentifier, to: appID)
-        let appProfile = try profile(appID, allowedCertificates: [cert])
+        let appProfile = try profile(appID, allowedCertificates: [cert], healthKit: true)
         let widgetProfile = try profile(widgetID, allowedCertificates: [cert])
         let unauthorized = try profile(widgetID, allowedCertificates: [])
+        let missingHealth = try profile(appID, allowedCertificates: [cert])
+        do {
+            try await payload.sign(team: team, identity: identity, watchUDID: udid, appProfile: missingHealth, widgetProfile: widgetProfile)
+            XCTFail("Accepted a HealthKit app without a HealthKit grant.")
+        } catch {
+            XCTAssertFalse(FileManager.default.fileExists(atPath: url.appendingPathComponent("embedded.mobileprovision").path))
+        }
         do {
             try await payload.sign(team: team, identity: identity, watchUDID: udid, appProfile: appProfile, widgetProfile: unauthorized)
             XCTFail("Signing accepted a widget profile without the selected certificate.")
@@ -111,6 +120,7 @@ final class StandaloneWatchPayloadTests: XCTestCase {
                 let end = try XCTUnwrap(result.range(of: "</plist>")?.upperBound)
                 let ents = try PropertyListSerialization.propertyList(from: Data(result[begin..<end].utf8), format: nil) as? [String: Any]
                 XCTAssertEqual(ents?["application-identifier"] as? String, team.identifier + "." + expected.bundleIdentifier)
+                XCTAssertEqual(ents?["com.apple.developer.healthkit"] as? Bool, bundle.isExtension ? nil : true)
             }
         }
         XCTAssertEqual(try Data(contentsOf: resource), contents)

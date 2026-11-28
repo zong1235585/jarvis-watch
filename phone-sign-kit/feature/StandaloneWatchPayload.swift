@@ -7,6 +7,10 @@ public struct StandaloneWatchPayload: Sendable {
     public let app: AppBundle
     public let widget: AppBundle
 
+    public var requiresHealthKit: Bool {
+        app.infoPlist["NSHealthShareUsageDescription"] as? String != nil
+    }
+
     public init(at url: URL) throws {
         let manager = FileManager.default
         let root = url.standardizedFileURL
@@ -63,7 +67,7 @@ public struct StandaloneWatchPayload: Sendable {
         guard parser.platformType() == "watchOS", !parser.isEncrypted() else {
             throw WatchSupportError.invalid("Нужна собственная незашифрованная сборка для физических Apple Watch.")
         }
-        // Jarvis uses no capabilities needing a separate portal operation (e.g. App Groups).
+        // An unsigned app declares HealthKit via its usage description; Apple must grant it in the profile.
         let identityKeys: Set<String> = ["application-identifier", "com.apple.developer.team-identifier", "get-task-allow"]
         guard Set(bundle.entitlements.keys).isSubset(of: identityKeys) else {
             throw WatchSupportError.invalid("Этой сборке нужны дополнительные entitlements. Используйте сборку Jarvis со штатными настройками.")
@@ -77,6 +81,9 @@ public struct StandaloneWatchPayload: Sendable {
                      appProfile: ProvisioningProfile, widgetProfile: ProvisioningProfile) async throws {
         let plans = [(app, appProfile), (widget, widgetProfile)]
         let rootID = appProfile.bundleIdentifier
+        if requiresHealthKit, appProfile.entitlements["com.apple.developer.healthkit"] as? Bool != true {
+            throw WatchSupportError.invalid("Apple не выдала доступ к HealthKit в профиле приложения. Проверьте выбранную команду разработчика.")
+        }
         let childID = rootID + widget.bundleIdentifier.dropFirst(app.bundleIdentifier.count)
         let teamSuffix = "." + team.identifier
         guard [app.bundleIdentifier, app.bundleIdentifier + teamSuffix].contains(rootID),
@@ -111,6 +118,7 @@ public struct StandaloneWatchPayload: Sendable {
             let xml = try MachOParser.entitlements(at: bundle.fileURL)
             let ents = try PropertyListSerialization.propertyList(from: Data(xml.utf8), format: nil) as? [String: Any]
             guard embedded == profile.data, !resources.isEmpty,
+                  (!requiresHealthKit || bundle.isExtension || ents?["com.apple.developer.healthkit"] as? Bool == true),
                   let expected = profile.entitlements["application-identifier"] as? String,
                   ents?["application-identifier"] as? String == expected,
                   ents?["com.apple.developer.team-identifier"] as? String == team.identifier else {
