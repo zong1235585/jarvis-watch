@@ -143,7 +143,7 @@ final class Speaker: NSObject, Speaking, AVSpeechSynthesizerDelegate {
         guard !trimmed.isEmpty else { return [] }
         guard trimmed.unicodeScalars.count > firstLimit else { return [trimmed] }
         var chunks: [String] = []
-        var remaining = Substring(trimmed)
+        var remaining = trimmed
         var currentLimit = firstLimit
         while !remaining.isEmpty {
             if remaining.unicodeScalars.count <= currentLimit {

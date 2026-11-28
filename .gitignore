@@ -9,3 +9,6 @@ JarvisPrivate.plist
 .watchos/
 Jarvis-personal*.zip
 *.ipa
+
+__pycache__/
+*.pyc
