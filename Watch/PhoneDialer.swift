@@ -311,7 +311,9 @@ enum PhoneMatcher {
         if cForms.contains(query) || qForms.contains(candidate) { return 95 }
         if !stems(of: query).isDisjoint(with: stems(of: candidate)) { return 90 }
         if aliasMatch(query, candidate) { return 72 }
-        if transliterate(query) == transliterate(candidate), transliterate(query).count >= 2 { return 75 }
+        let qLatin = Set(stems(of: query).map(transliterate).filter { $0.count >= 2 })
+        let cLatin = Set(stems(of: candidate).map(transliterate).filter { $0.count >= 2 })
+        if !qLatin.isDisjoint(with: cLatin) { return 75 }
         if query.count >= 4, candidate.count >= 4 {
             let maxLen = max(query.count, candidate.count)
             let minLen = min(query.count, candidate.count)
@@ -371,13 +373,13 @@ enum PhoneMatcher {
             let base = String(chars.dropLast(1))
             for ext in ["ю", "я", "и", "ем"] { result.insert(base + ext) }
         } else if let last = chars.last, !russianVowels.contains(last) {
-            for ext in ["у", "а", "е", "ом"] { result.insert(token + ext) }
+            for ext in ["у", "а", "ом"] { result.insert(token + ext) }
             let secondLast = chars[chars.count - 2]
             if chars.count >= 4 && (secondLast == "е" || secondLast == "о") {
                 var fleeting = chars
                 fleeting.remove(at: chars.count - 2)
                 let base = String(fleeting)
-                for ext in ["у", "а", "е", "ом"] { result.insert(base + ext) }
+                for ext in ["у", "а", "ом"] { result.insert(base + ext) }
             }
         }
         return result
