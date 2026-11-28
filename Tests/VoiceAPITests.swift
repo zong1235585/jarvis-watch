@@ -88,6 +88,42 @@ final class VoiceAPITests: XCTestCase {
         XCTAssertEqual(record["call_followup"] as? Bool, true)
     }
 
+    func testValidatedServerURLSupportsHTTPSAndLocalWiFiHTTPOnly() {
+        XCTAssertNotNil(VoiceAPI.validatedServerURL("https://myjarvis.ru.tuna.am"))
+        XCTAssertNotNil(VoiceAPI.validatedServerURL("http://192.168.0.103:8000"))
+        XCTAssertNotNil(VoiceAPI.validatedServerURL("http://10.0.0.5:8000"))
+        XCTAssertNotNil(VoiceAPI.validatedServerURL("http://my-pc.local:8000"))
+        XCTAssertNil(VoiceAPI.validatedServerURL("http://example.com"))
+        XCTAssertNil(VoiceAPI.validatedServerURL("ftp://192.168.0.103:8000"))
+    }
+
+    func testRichWatchContextAndLongSpeechChunking() throws {
+        let instant = Date(timeIntervalSince1970: 86400)
+        let rich = WatchVoiceContext(
+            timeZone: "Europe/Moscow",
+            metrics: ["hrv_sdnn": WatchMetric(value: 44, unit: "ms", measuredAt: instant)],
+            location: WatchLocation(latitude: 45.1987, longitude: 33.3612, measuredAt: instant, exact: true),
+            device: WatchDeviceInfo(batteryState: "unplugged", lowPowerMode: false),
+            sleep: WatchSleepSummary(totalMinutes: 420, deepMinutes: 70, remMinutes: 90, coreMinutes: 260, awakeMinutes: 12),
+            workout: WatchWorkoutSummary(activity: "бег", durationMinutes: 35, energyKcal: 290, distanceKm: 5.2),
+            motion: WatchMotionSummary(state: "walking", confidence: "high"),
+            reminders: [WatchReminder(title: "Позвонить папе", due: instant, list: "Семья", priority: 1)]
+        )
+        let multipart = VoiceMultipart(audio: Data([1, 2]), sessionID: UUID(), turn: 1, context: rich, boundary: "Rich")
+        let body = String(decoding: multipart.data, as: UTF8.self)
+        let line = try XCTUnwrap(body.components(separatedBy: "\r\n").first { $0.hasPrefix("{") })
+        let record = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
+        XCTAssertEqual((record["sleep"] as? [String: Any])?["total_minutes"] as? Int, 420)
+        XCTAssertEqual((record["workout"] as? [String: Any])?["activity"] as? String, "бег")
+        XCTAssertEqual((record["motion"] as? [String: Any])?["state"] as? String, "walking")
+        XCTAssertEqual((record["location"] as? [String: Any])?["exact"] as? Bool, true)
+
+        let longText = Array(repeating: "Это длинное предложение для проверки разбивки.", count: 15).joined(separator: " ")
+        let chunks = Speaker.splitForSpeech(longText, limit: 450)
+        XCTAssertGreaterThan(chunks.count, 1)
+        XCTAssertTrue(chunks.allSatisfy { $0.unicodeScalars.count <= 450 })
+    }
+
     func testMultipartHasExactFieldsBoundaryAndUnmodifiedBinaryPayload() throws {
         let uuid = try XCTUnwrap(UUID(uuidString: "9EC5F6C9-2D4E-4DA3-AC47-D495923F1FBA"))
         let audio = Data([0x00, 0xff, 0x45, 0x0d, 0x0a])

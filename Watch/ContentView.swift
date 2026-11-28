@@ -84,6 +84,13 @@ struct ContentView: View {
             .accessibilityLabel(appearance.actionLabel ?? appearance.title)
             .accessibilityHint(appearance.actionHint)
             Text(appearance.title).font(.headline).minimumScaleFactor(0.75)
+            if controller.state == .processing, !controller.progressMessage.isEmpty {
+                Text(controller.progressMessage)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+            }
             if !controller.transcript.isEmpty || !controller.speech.isEmpty || !controller.lastError.isEmpty {
                 ScrollView {
                     VStack(spacing: 3) {
@@ -133,6 +140,8 @@ private struct SettingsPage: View {
     @AppStorage(RussianVoices.defaultsKey) private var voice = RussianVoices.ruslan
     @AppStorage("autoStartOnLaunch") private var autoStart = true
     @AppStorage("extendedRuntime") private var extended = false
+    @AppStorage(Config.localURLKey) private var localURL = ""
+    @AppStorage(Config.overrideURLKey) private var overrideURL = ""
     @State private var checking = false
     @State private var testing = false
 
@@ -148,12 +157,29 @@ private struct SettingsPage: View {
                     Text("Без звука").tag("none")
                 }
                 Toggle("Звук ожидания", isOn: $processingSound)
-                Button("Проверить связь") {
-                    checking = true
-                    Task { await controller.checkHealth(); checking = false }
-                }.disabled(checking)
-                if !controller.healthStatus.isEmpty {
-                    Text(controller.healthStatus).font(.footnote)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Сервер и связь (без VPN)").font(.footnote).foregroundStyle(.secondary)
+                    TextField("Wi-Fi ПК: http://192.168.0.x:8000", text: $localURL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .font(.caption2)
+                    TextField("Tuna/HTTPS (опц.)", text: $overrideURL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .font(.caption2)
+                    if !localURL.isEmpty || !overrideURL.isEmpty {
+                        Button("Сбросить свои адреса") {
+                            localURL = ""
+                            overrideURL = ""
+                        }.font(.caption2)
+                    }
+                    Button("Проверить связь") {
+                        checking = true
+                        Task { await controller.checkHealth(); checking = false }
+                    }.disabled(checking)
+                    if !controller.healthStatus.isEmpty {
+                        Text(controller.healthStatus).font(.footnote)
+                    }
                 }
                 ContextSettings()
                 Picker("Голос ответа", selection: $voice) {
@@ -175,6 +201,8 @@ private struct SettingsPage: View {
                     Text("watchOS ограничивает продлённые сессии специальными категориями приложений.")
                         .font(.caption2).foregroundStyle(.secondary)
                 }
+                Text("Версия 1.3.0 (5) · Claude Code")
+                    .font(.caption2).foregroundStyle(.secondary)
             }.padding(.bottom)
         }
     }
@@ -185,26 +213,39 @@ private struct ContextSettings: View {
     @AppStorage(WatchContext.healthKey) private var healthEnabled = false
     @AppStorage(WatchContext.batteryKey) private var batteryEnabled = true
     @AppStorage(WatchContext.calendarKey) private var calendarEnabled = false
+    @AppStorage(WatchContext.remindersKey) private var remindersEnabled = false
     @AppStorage(WatchContext.locationKey) private var locationEnabled = false
+    @AppStorage(WatchContext.exactLocationKey) private var exactLocation = false
+    @AppStorage(WatchContext.motionKey) private var motionEnabled = false
     @AppStorage(WatchContext.contactsKey) private var contactsEnabled = false
 
     var body: some View {
-        Toggle("Отправлять заряд часов", isOn: $batteryEnabled)
+        Toggle("Заряд и устройство", isOn: $batteryEnabled)
             .onChange(of: batteryEnabled) { _, _ in WatchContext.shared.preferencesChanged() }
-        ContextConsentToggle(label: "Отправлять данные здоровья", enabled: $healthEnabled,
+        ContextConsentToggle(label: "Здоровье, сон и тренировки", enabled: $healthEnabled,
                              failure: "Проверьте разрешения «Здоровья» и поддержку HealthKit в подписи приложения.",
                              request: WatchContext.shared.requestHealthAccess)
-        ContextConsentToggle(label: "Отправлять ближайшие события", enabled: $calendarEnabled,
+        ContextConsentToggle(label: "Календарь", enabled: $calendarEnabled,
                              failure: "Откройте настройки конфиденциальности и разрешите доступ к календарям.",
                              request: WatchContext.shared.requestCalendarAccess)
-        ContextConsentToggle(label: "Отправлять примерный район", enabled: $locationEnabled,
+        ContextConsentToggle(label: "Напоминания", enabled: $remindersEnabled,
+                             failure: "Откройте настройки конфиденциальности и разрешите доступ к напоминаниям.",
+                             request: WatchContext.shared.requestRemindersAccess)
+        ContextConsentToggle(label: "Геопозиция", enabled: $locationEnabled,
                              failure: "Разрешите геопозицию при использовании приложения.",
                              request: WatchContext.shared.requestLocationAccess)
+        if locationEnabled {
+            Toggle("Точные координаты", isOn: $exactLocation)
+                .onChange(of: exactLocation) { _, _ in WatchContext.shared.preferencesChanged() }
+        }
+        ContextConsentToggle(label: "Движение и активность", enabled: $motionEnabled,
+                             failure: "Разрешите доступ к данным о движении.",
+                             request: WatchContext.shared.requestMotionAccess)
         ContextConsentToggle(label: "Звонки по контактам", enabled: $contactsEnabled,
                              failure: "Разрешите доступ к контактам в настройках конфиденциальности.",
                              request: WatchContext.shared.requestContactsAccess)
             .onAppear { WatchContext.shared.syncContactsPreference() }
-        Text("Выбранные данные датчиков, календаря и района уходят на ваш сервер с голосом. Контакты остаются только на часах и на сервер не передаются.")
+        Text("Разрешённые данные датчиков, сна, тренировок, календаря, напоминаний и движения передаются с запросом на ваш сервер. Контакты остаются только на часах.")
             .font(.caption2).foregroundStyle(.secondary)
     }
 }

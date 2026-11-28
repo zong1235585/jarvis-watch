@@ -25,28 +25,56 @@ final class Speaker: NSObject, Speaking, AVSpeechSynthesizerDelegate {
     func speakReply(_ text: String, rate: Float) async {
         guard !Task.isCancelled else { return }
         stop()
+        let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return }
         guard RussianVoices.selection == RussianVoices.ruslan else {
-            await speakNative(text, rate: rate)
+            await speakNative(cleaned, rate: rate)
             return
         }
+        let chunks = Self.splitForSpeech(cleaned, limit: 450)
         let task = Task { @MainActor in
-            let data = try? await api.speechAudio(text: text, rate: rate)
-            guard !Task.isCancelled else { return }
-            guard let data, let player = try? AVAudioPlayer(data: data), player.play() else {
-                await speakNative(text, rate: rate)
-                return
-            }
-            replyPlayer = player
-            defer {
-                player.stop()
-                if replyPlayer === player { replyPlayer = nil }
-            }
-            while player.isPlaying && !Task.isCancelled {
-                do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+            for chunk in chunks {
+                guard !Task.isCancelled else { return }
+                let data = try? await api.speechAudio(text: chunk, rate: rate)
+                guard !Task.isCancelled else { return }
+                guard let data, let player = try? AVAudioPlayer(data: data), player.play() else {
+                    await speakNative(chunk, rate: rate)
+                    continue
+                }
+                replyPlayer = player
+                defer {
+                    player.stop()
+                    if replyPlayer === player { replyPlayer = nil }
+                }
+                while player.isPlaying && !Task.isCancelled {
+                    do { try await Task.sleep(for: .milliseconds(80)) } catch { return }
+                }
             }
         }
         replyTask = task
         await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+    }
+
+    nonisolated static func splitForSpeech(_ text: String, limit: Int = 450) -> [String] {
+        guard text.unicodeScalars.count > limit else { return [text] }
+        var chunks: [String] = []
+        var remaining = Substring(text).trimmingCharacters(in: .whitespacesAndNewlines)
+        while !remaining.isEmpty {
+            if remaining.unicodeScalars.count <= limit {
+                chunks.append(remaining)
+                break
+            }
+            let endIdx = remaining.unicodeScalars.index(remaining.startIndex, offsetBy: limit)
+            let prefix = remaining[..<endIdx]
+            let breakIdx = prefix.lastIndex(where: { $0 == "." || $0 == "!" || $0 == "?" })
+                .map { remaining.index(after: $0) }
+                ?? prefix.lastIndex(where: { $0.isWhitespace })
+                ?? endIdx
+            let piece = remaining[..<breakIdx].trimmingCharacters(in: .whitespacesAndNewlines)
+            chunks.append(piece.isEmpty ? String(prefix) : piece)
+            remaining = remaining[breakIdx...].trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return chunks.isEmpty ? [text] : chunks
     }
 
     private func speakNative(_ text: String, rate: Float) async {

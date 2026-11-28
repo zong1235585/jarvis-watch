@@ -13,10 +13,9 @@ struct Tuning {
     var onset = 0.15
     var preRoll = 0.5
     var maxRecording = 60.0
-    var maxSession = 180.0
-    var processingTimeout = 30.0
-    var fillerAfter = 7.0
-    var hapticInterval = 2.0
+    var maxSession = 360.0
+    var processingTimeout = 180.0
+    var hapticInterval = 2.5
     var ttsRate = 0.5
     var calibration = 0.5
     var marginDB = 12.0
@@ -48,9 +47,8 @@ struct Tuning {
         .init(key: "onset", title: "Длительность начала, с", range: 0.05...0.5, step: 0.05, path: \.onset),
         .init(key: "preRoll", title: "Предзапись, с", range: 0...2, step: 0.05, path: \.preRoll),
         .init(key: "maxRecording", title: "Предел записи, с", range: 2...60, step: 1, path: \.maxRecording),
-        .init(key: "maxSession", title: "Предел сессии, с", range: 10...180, step: 5, path: \.maxSession),
-        .init(key: "processingTimeout", title: "Ожидание ответа, с", range: 2...30, step: 1, path: \.processingTimeout),
-        .init(key: "fillerAfter", title: "До «Секунду», с", range: 1...30, step: 1, path: \.fillerAfter),
+        .init(key: "maxSession", title: "Предел сессии, с", range: 60...600, step: 15, path: \.maxSession),
+        .init(key: "processingTimeout", title: "Ожидание ответа, с", range: 15...300, step: 5, path: \.processingTimeout),
         .init(key: "hapticInterval", title: "Интервал вибрации, с", range: 0.5...5, step: 0.5, path: \.hapticInterval),
         .init(key: "ttsRate", title: "Скорость голоса", range: 0.2...0.8, step: 0.05, path: \.ttsRate),
         .init(key: "calibration", title: "Калибровка фона, с", range: 0.1...1, step: 0.05, path: \.calibration),

@@ -42,17 +42,24 @@ struct VoiceReply: Decodable, Equatable, Sendable {
     var listen = false
     var timings = VoiceTimings()
     var action: ClientAction? = nil
+    var job_id: String? = nil
+    var progress: String? = nil
 
-    private enum CodingKeys: String, CodingKey { case status, transcript, speech, listen, timings, action }
+    private enum CodingKeys: String, CodingKey {
+        case status, transcript, speech, listen, timings, action, job_id, progress
+    }
 
     init(status: String, transcript: String = "", speech: String = "", listen: Bool = false,
-         timings: VoiceTimings = .init(), action: ClientAction? = nil) {
+         timings: VoiceTimings = .init(), action: ClientAction? = nil,
+         job_id: String? = nil, progress: String? = nil) {
         self.status = status
         self.transcript = transcript
         self.speech = speech
         self.listen = listen
         self.timings = timings
         self.action = action
+        self.job_id = job_id
+        self.progress = progress
     }
 
     init(from decoder: Decoder) throws {
@@ -63,6 +70,8 @@ struct VoiceReply: Decodable, Equatable, Sendable {
         listen = try values.decodeIfPresent(Bool.self, forKey: .listen) ?? false
         timings = try values.decodeIfPresent(VoiceTimings.self, forKey: .timings) ?? .init()
         action = try values.decodeIfPresent(ClientAction.self, forKey: .action)
+        job_id = try values.decodeIfPresent(String.self, forKey: .job_id)
+        progress = try values.decodeIfPresent(String.self, forKey: .progress)
     }
 }
 

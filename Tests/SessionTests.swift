@@ -74,7 +74,9 @@ import SwiftUI
 
 @MainActor private final class TestAPI: VoiceAPIClient {
     var reply: VoiceReply?
+    var pollOutcomes: [Result<VoiceReply, Error>] = []
     var requests: [(UUID, Int)] = []
+    var cancelledJobIDs: [String] = []
     var cancelled = false
     var pending: CheckedContinuation<VoiceReply, Error>?
     func upload(file: URL, sessionID: UUID, turn: Int) async throws -> VoiceReply {
@@ -91,6 +93,13 @@ import SwiftUI
                 self.pending = nil
             }
         }
+    }
+    func pollJob(id: String) async throws -> VoiceReply {
+        guard !pollOutcomes.isEmpty else { return VoiceReply(status: "end", speech: "Готово") }
+        return try pollOutcomes.removeFirst().get()
+    }
+    func cancelJob(id: String) async {
+        cancelledJobIDs.append(id)
     }
     func health() async throws -> String { "connected" }
 }
@@ -185,22 +194,50 @@ final class SessionTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
     }
 
-    @MainActor func testEmptyReplySpeechWaitsForInterruptedFillerTailBeforeListening() async throws {
+    @MainActor func testPendingJobPollsProgressAndSurvivesTransientNetworkErrors() async throws {
         let h = Harness()
-        h.tuning.tail = 0.4
+        h.tuning.tail = 0.2
+        h.api.reply = VoiceReply(
+            status: "pending",
+            transcript: "Найди заметку",
+            job_id: "job-1",
+            progress: "Передаю запрос…"
+        )
+        h.api.pollOutcomes = [
+            .success(VoiceReply(status: "pending", transcript: "Найди заметку", job_id: "job-1",
+                                progress: "Работаю с заметками Obsidian…")),
+            .failure(VoiceAPIError.connection),
+            .success(VoiceReply(status: "ok", transcript: "Найди заметку", speech: "Заметка найдена.",
+                                listen: true, timings: VoiceTimings(stt_ms: 100, llm_ms: 4200))),
+        ]
         await h.open()
-        h.speaker.hold = true
         try h.utterance()
-        await until { h.api.pending != nil }
-        h.clock.advance(by: h.tuning.fillerAfter)
-        await until { h.speaker.lines == ["Секунду"] }
-        h.api.pending?.resume(returning: VoiceReply(status: "ok", listen: true))
-        h.api.pending = nil
+        await until { h.controller.progressMessage == "Передаю запрос…" }
+        h.clock.advance(by: 1.0)
+        await until { h.controller.progressMessage == "Работаю с заметками Obsidian…" }
+        h.clock.advance(by: 1.0)
+        await until { h.controller.progressMessage == "Восстанавливаю связь…" }
+        try await Task.sleep(nanoseconds: 10_000_000)
+        h.clock.advance(by: 0.5)
+        try await Task.sleep(nanoseconds: 10_000_000)
+        h.clock.advance(by: 1.0)
         await until { h.controller.state == .speaking }
-        XCTAssertEqual(h.audio.windows.count, 1)
+        XCTAssertEqual(h.speaker.lines, ["Заметка найдена."])
+        XCTAssertFalse(h.speaker.lines.contains("Секунду"))
         h.clock.advance(by: h.tuning.tail)
         await until { h.controller.turn == 2 }
         h.controller.interrupt()
+    }
+
+    @MainActor func testCancelDuringPendingJobNotifiesServer() async throws {
+        let h = Harness()
+        h.api.reply = VoiceReply(status: "pending", transcript: "Сложный запрос", job_id: "job-cancel", progress: "Думаю…")
+        await h.open()
+        try h.utterance()
+        await until { h.controller.progressMessage == "Думаю…" }
+        h.controller.tap(tuning: h.tuning)
+        await until { h.controller.state == .idle }
+        await until { h.api.cancelledJobIDs == ["job-cancel"] }
     }
 
     @MainActor func testFollowUpUsesSameEngineAndSessionWithIncrementedTurn() async throws {
@@ -334,20 +371,20 @@ final class SessionTests: XCTestCase {
         h.controller.interrupt()
     }
 
-    @MainActor func testProcessingFeedbackRunsOnceAndTimeoutCancelsRequest() async throws {
+    @MainActor func testProcessingFeedbackRunsWithoutFillerAndTimeoutCancelsRequest() async throws {
         let h = Harness()
         await h.open()
         try h.utterance()
         await until { !h.api.requests.isEmpty }
-        h.clock.advance(by: 7)
-        await until { h.speaker.lines == ["Секунду"] }
+        h.clock.advance(by: 10)
+        await until { h.cues.haptics.filter { $0 == .click }.count > 1 }
         XCTAssertEqual(h.cues.thinkingStarts, 1)
         XCTAssertTrue(h.cues.isThinking)
-        XCTAssertGreaterThan(h.cues.haptics.filter { $0 == .click }.count, 1)
-        h.clock.advance(by: 23)
+        XCTAssertTrue(h.speaker.lines.isEmpty)
+        h.clock.advance(by: h.tuning.processingTimeout)
         await until { h.controller.state == .idle && h.api.cancelled }
         XCTAssertFalse(h.cues.isThinking)
-        XCTAssertEqual(h.speaker.lines, ["Секунду", "Сервер не ответил"])
+        XCTAssertEqual(h.speaker.lines, ["Сервер не ответил"])
     }
 
     @MainActor func testTurningOffProcessingSoundKeepsUploadSilent() async throws {

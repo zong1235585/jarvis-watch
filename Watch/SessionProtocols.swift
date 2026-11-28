@@ -37,11 +37,15 @@ extension Speaking {
 
 @MainActor protocol VoiceAPIClient {
     func upload(file: URL, sessionID: UUID, turn: Int) async throws -> VoiceReply
+    func pollJob(id: String) async throws -> VoiceReply
+    func cancelJob(id: String) async
     func health() async throws -> String
     func speechAudio(text: String, rate: Float) async throws -> Data
 }
 
 extension VoiceAPIClient {
+    func pollJob(id: String) async throws -> VoiceReply { throw VoiceAPIError.invalidResponse }
+    func cancelJob(id: String) async {}
     func speechAudio(text: String, rate: Float) async throws -> Data { throw VoiceAPIError.notConfigured }
 }
 

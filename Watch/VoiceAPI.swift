@@ -16,16 +16,85 @@ struct WatchMetric: Encodable {
     }
 }
 
+struct WatchDeviceInfo: Encodable, Sendable {
+    var batteryState: String? = nil
+    var lowPowerMode: Bool? = nil
+    var thermalState: String? = nil
+    var watchOSVersion: String? = nil
+    var model: String? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case batteryState = "battery_state"
+        case lowPowerMode = "low_power_mode"
+        case thermalState = "thermal_state"
+        case watchOSVersion = "watchos_version"
+        case model
+    }
+}
+
+struct WatchSleepSummary: Encodable, Sendable {
+    let totalMinutes: Int
+    let deepMinutes: Int
+    let remMinutes: Int
+    let coreMinutes: Int
+    let awakeMinutes: Int
+
+    enum CodingKeys: String, CodingKey {
+        case totalMinutes = "total_minutes"
+        case deepMinutes = "deep_minutes"
+        case remMinutes = "rem_minutes"
+        case coreMinutes = "core_minutes"
+        case awakeMinutes = "awake_minutes"
+    }
+}
+
+struct WatchWorkoutSummary: Encodable, Sendable {
+    let activity: String
+    let durationMinutes: Int
+    var energyKcal: Double? = nil
+    var distanceKm: Double? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case activity
+        case durationMinutes = "duration_minutes"
+        case energyKcal = "energy_kcal"
+        case distanceKm = "distance_km"
+    }
+}
+
+struct WatchMotionSummary: Encodable, Sendable {
+    let state: String
+    var confidence: String? = nil
+}
+
+struct WatchReminder: Encodable, Sendable {
+    let title: String
+    var due: Date? = nil
+    var list: String? = nil
+    var priority: Int? = nil
+}
+
 struct WatchVoiceContext: Encodable {
     let timeZone: String
     let metrics: [String: WatchMetric]
     var calendar: WatchCalendar? = nil
     var location: WatchLocation? = nil
     var callFollowup: Bool? = nil
+    var device: WatchDeviceInfo? = nil
+    var sleep: WatchSleepSummary? = nil
+    var workout: WatchWorkoutSummary? = nil
+    var motion: WatchMotionSummary? = nil
+    var reminders: [WatchReminder]? = nil
+
+    var hasPayload: Bool {
+        !metrics.isEmpty || calendar != nil || location != nil || callFollowup == true
+            || device != nil || sleep != nil || workout != nil || motion != nil
+            || (reminders.map { !$0.isEmpty } ?? false)
+    }
 
     enum CodingKeys: String, CodingKey {
         case timeZone = "time_zone", metrics, calendar, location
-        case callFollowup = "call_followup"
+        case callFollowup = "call_followup", device, sleep, workout, motion, reminders
     }
 }
 
@@ -49,14 +118,34 @@ struct WatchLocation: Encodable {
     let latitude: Double
     let longitude: Double
     let measuredAt: Date
+    var exact: Bool? = nil
+    var altitudeM: Double? = nil
+    var speedMps: Double? = nil
+    var accuracyM: Double? = nil
+    var locality: String? = nil
 
-    init(latitude: Double, longitude: Double, measuredAt: Date) {
-        self.latitude = (latitude * 10).rounded() / 10
-        self.longitude = (longitude * 10).rounded() / 10
+    init(latitude: Double, longitude: Double, measuredAt: Date, exact: Bool = false,
+         altitudeM: Double? = nil, speedMps: Double? = nil, accuracyM: Double? = nil, locality: String? = nil) {
+        if exact {
+            self.latitude = (latitude * 100_000).rounded() / 100_000
+            self.longitude = (longitude * 100_000).rounded() / 100_000
+            self.exact = true
+        } else {
+            self.latitude = (latitude * 10).rounded() / 10
+            self.longitude = (longitude * 10).rounded() / 10
+            self.exact = nil
+        }
         self.measuredAt = measuredAt
+        self.altitudeM = altitudeM.map { ($0 * 10).rounded() / 10 }
+        self.speedMps = speedMps.map { ($0 * 10).rounded() / 10 }
+        self.accuracyM = accuracyM.map { $0.rounded() }
+        self.locality = locality
     }
 
-    enum CodingKeys: String, CodingKey { case latitude, longitude, measuredAt = "measured_at" }
+    enum CodingKeys: String, CodingKey {
+        case latitude, longitude, measuredAt = "measured_at", exact
+        case altitudeM = "altitude_m", speedMps = "speed_mps", accuracyM = "accuracy_m", locality
+    }
 }
 
 struct VoiceMultipart {
@@ -76,11 +165,10 @@ struct VoiceMultipart {
             append("\(value)\r\n")
         }
 
-        if let context, !context.metrics.isEmpty || context.calendar != nil
-            || context.location != nil || context.callFollowup == true {
+        if let context, context.hasPayload {
             let encoder = JSONEncoder()
             encoder.dateEncodingStrategy = .iso8601
-            if let json = try? encoder.encode(context), json.count <= 4096 {
+            if let json = try? encoder.encode(context), json.count <= 32_768 {
                 append("--\(boundary)\r\n")
                 append("Content-Disposition: form-data; name=\"context\"\r\n")
                 append("Content-Type: application/json; charset=utf-8\r\n\r\n")
@@ -97,94 +185,185 @@ struct VoiceMultipart {
     }
 }
 
+@MainActor
 final class VoiceAPI: VoiceAPIClient {
-    private let baseURL: URL?
+    private let endpointsProvider: @MainActor () -> [URL]
     private let token: String
     private let session: URLSession
     private let context: @MainActor () -> WatchVoiceContext?
+    private var preferredURL: URL?
 
-    init(baseURL: String, token: String, context: @escaping @MainActor () -> WatchVoiceContext? = { nil }) {
+    convenience init(baseURL: String, token: String, context: @escaping @MainActor () -> WatchVoiceContext? = { nil }) {
+        let trimmed = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parsed = Self.validatedServerURL(trimmed)
+        self.init(endpoints: { parsed.map { [$0] } ?? [] }, token: token, context: context)
+    }
+
+    init(endpoints: @escaping @MainActor () -> [URL], token: String,
+         context: @escaping @MainActor () -> WatchVoiceContext? = { nil }) {
+        self.endpointsProvider = endpoints
         self.context = context
-        let candidate = URL(string: baseURL.trimmingCharacters(in: .whitespacesAndNewlines))
-        if let candidate, candidate.scheme?.lowercased() == "https", candidate.host != nil,
-           candidate.user == nil, candidate.password == nil, candidate.query == nil, candidate.fragment == nil {
-            self.baseURL = candidate
-        } else {
-            self.baseURL = nil
-        }
         self.token = token.trimmingCharacters(in: .whitespacesAndNewlines)
 
         let configuration = URLSessionConfiguration.ephemeral
         #if canImport(Darwin)
         configuration.waitsForConnectivity = false
         #endif
-        configuration.timeoutIntervalForRequest = 30
-        configuration.timeoutIntervalForResource = 30
+        configuration.timeoutIntervalForRequest = 45
+        configuration.timeoutIntervalForResource = 240
         configuration.httpShouldSetCookies = false
         configuration.urlCache = nil
         session = URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
     }
 
+    nonisolated static func validatedServerURL(_ raw: String) -> URL? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let candidate = URL(string: trimmed),
+              let scheme = candidate.scheme?.lowercased(), let host = candidate.host?.lowercased(),
+              candidate.user == nil, candidate.password == nil, candidate.query == nil, candidate.fragment == nil else {
+            return nil
+        }
+        if scheme == "https" { return candidate }
+        if scheme == "http" && isLocalNetworkHost(host) { return candidate }
+        return nil
+    }
+
+    nonisolated static func isLocalNetworkHost(_ host: String) -> Bool {
+        if host == "localhost" || host == "127.0.0.1" || host.hasSuffix(".local") { return true }
+        if host.hasPrefix("192.168.") || host.hasPrefix("10.") { return true }
+        if host.hasPrefix("172.") {
+            let parts = host.split(separator: ".")
+            if parts.count >= 2, let second = Int(parts[1]), (16...31).contains(second) { return true }
+        }
+        return false
+    }
+
+    private func orderedEndpoints() throws -> [URL] {
+        let list = endpointsProvider()
+        guard !list.isEmpty else { throw VoiceAPIError.notConfigured }
+        if let preferredURL, let idx = list.firstIndex(of: preferredURL), idx > 0 {
+            var reordered = [list[idx]]
+            reordered.append(contentsOf: list.enumerated().filter { $0.offset != idx }.map(\.element))
+            return reordered
+        }
+        return list
+    }
+
+    private func withFallback<Value>(_ operation: @MainActor (URL) async throws -> Value) async throws -> Value {
+        let candidates = try orderedEndpoints()
+        var lastError: Error = VoiceAPIError.connection
+        for baseURL in candidates {
+            try Task.checkCancellation()
+            do {
+                let value = try await operation(baseURL)
+                preferredURL = baseURL
+                return value
+            } catch let error as VoiceAPIError {
+                lastError = error
+                if case .unauthorized = error { throw error }
+                if case .notConfigured = error { throw error }
+                if case .invalidResponse = error { throw error }
+            } catch {
+                if error is CancellationError { throw error }
+                lastError = error
+            }
+        }
+        throw lastError
+    }
+
     func upload(file: URL, sessionID: UUID, turn: Int) async throws -> VoiceReply {
-        guard let baseURL, !token.isEmpty, !token.contains("\r"), !token.contains("\n") else {
+        guard !token.isEmpty, !token.contains("\r"), !token.contains("\n") else {
             throw VoiceAPIError.notConfigured
         }
         try Task.checkCancellation()
         let audio = try Data(contentsOf: file)
         let multipart = VoiceMultipart(audio: audio, sessionID: sessionID, turn: turn, context: context())
-        var request = URLRequest(url: baseURL.appendingPathComponent("voice"))
-        request.httpMethod = "POST"
-        request.timeoutInterval = 30
+        return try await withFallback { baseURL in
+            var request = URLRequest(url: baseURL.appendingPathComponent("voice"))
+            request.httpMethod = "POST"
+            request.timeoutInterval = 45
+            request.setValue("Bearer \(self.token)", forHTTPHeaderField: "Authorization")
+            request.setValue("1", forHTTPHeaderField: "ngrok-skip-browser-warning")
+            request.setValue("1", forHTTPHeaderField: "X-Async-Jobs")
+            request.setValue(sessionID.uuidString, forHTTPHeaderField: "X-Session-Id")
+            request.setValue(String(turn), forHTTPHeaderField: "X-Turn")
+            request.setValue("multipart/form-data; boundary=\(multipart.boundary)", forHTTPHeaderField: "Content-Type")
+            do {
+                #if os(Linux)
+                request.httpBody = multipart.data
+                let (data, response) = try await self.session.data(for: request)
+                #else
+                let (data, response) = try await self.session.upload(for: request, from: multipart.data)
+                #endif
+                return try self.decode(VoiceReply.self, data: data, response: response)
+            } catch {
+                throw self.translate(error)
+            }
+        }
+    }
+
+    func pollJob(id: String) async throws -> VoiceReply {
+        guard !token.isEmpty else { throw VoiceAPIError.notConfigured }
+        let baseURL = preferredURL ?? (try orderedEndpoints().first)!
+        var request = URLRequest(url: baseURL.appendingPathComponent("voice/jobs/\(id)"))
+        request.httpMethod = "GET"
+        request.timeoutInterval = 12
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.setValue("1", forHTTPHeaderField: "ngrok-skip-browser-warning")
-        request.setValue(sessionID.uuidString, forHTTPHeaderField: "X-Session-Id")
-        request.setValue(String(turn), forHTTPHeaderField: "X-Turn")
-        request.setValue("multipart/form-data; boundary=\(multipart.boundary)", forHTTPHeaderField: "Content-Type")
-
         do {
-            #if os(Linux)
-            request.httpBody = multipart.data
             let (data, response) = try await session.data(for: request)
-            #else
-            let (data, response) = try await session.upload(for: request, from: multipart.data)
-            #endif
             return try decode(VoiceReply.self, data: data, response: response)
         } catch {
             throw translate(error)
         }
     }
 
+    func cancelJob(id: String) async {
+        guard !token.isEmpty, let baseURL = preferredURL ?? endpointsProvider().first else { return }
+        var request = URLRequest(url: baseURL.appendingPathComponent("voice/jobs/\(id)"))
+        request.httpMethod = "DELETE"
+        request.timeoutInterval = 5
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("1", forHTTPHeaderField: "ngrok-skip-browser-warning")
+        _ = try? await session.data(for: request)
+    }
+
     func speechAudio(text: String, rate: Float) async throws -> Data {
-        guard let baseURL, !token.isEmpty, !token.contains("\r"), !token.contains("\n"),
+        guard !token.isEmpty, !token.contains("\r"), !token.contains("\n"),
               text.unicodeScalars.count <= 480 else { throw VoiceAPIError.notConfigured }
+        let baseURL = preferredURL ?? (try orderedEndpoints().first)!
         var request = URLRequest(url: baseURL.appendingPathComponent("speech"))
         request.httpMethod = "POST"
-        request.timeoutInterval = 7
+        request.timeoutInterval = 18
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.setValue("1", forHTTPHeaderField: "ngrok-skip-browser-warning")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: ["text": text, "rate": rate])
         let (audio, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse, http.statusCode == 200, http.mimeType == "audio/mp4",
-              !audio.isEmpty, audio.count <= 600_000 else { throw VoiceAPIError.invalidResponse }
+              !audio.isEmpty, audio.count <= 900_000 else { throw VoiceAPIError.invalidResponse }
         return audio
     }
 
     func health() async throws -> String {
-        guard let baseURL else { throw VoiceAPIError.notConfigured }
-        var request = URLRequest(url: baseURL.appendingPathComponent("health"))
-        request.httpMethod = "GET"
-        request.timeoutInterval = 10
-        request.setValue("1", forHTTPHeaderField: "ngrok-skip-browser-warning")
-        do {
-            let (data, response) = try await session.data(for: request)
-            let reply = try decode(HealthReply.self, data: data, response: response)
-            guard reply.status == "ok", ["connected", "disconnected"].contains(reply.telegram) else {
-                throw VoiceAPIError.invalidResponse
+        try await withFallback { baseURL in
+            var request = URLRequest(url: baseURL.appendingPathComponent("health"))
+            request.httpMethod = "GET"
+            request.timeoutInterval = 8
+            request.setValue("1", forHTTPHeaderField: "ngrok-skip-browser-warning")
+            do {
+                let (data, response) = try await self.session.data(for: request)
+                let reply = try self.decode(HealthReply.self, data: data, response: response)
+                guard reply.status == "ok", ["connected", "disconnected"].contains(reply.telegram) else {
+                    throw VoiceAPIError.invalidResponse
+                }
+                let kind = Self.isLocalNetworkHost(baseURL.host?.lowercased() ?? "") ? "Wi-Fi" : "Сеть"
+                return reply.telegram == "connected"
+                    ? "Сервер на связи (\(kind)). Telegram подключён."
+                    : "Сервер на связи (\(kind)). Telegram отключён."
+            } catch {
+                throw self.translate(error)
             }
-            return reply.telegram == "connected" ? "Сервер на связи. Telegram подключён." : "Сервер на связи. Telegram отключён."
-        } catch {
-            throw translate(error)
         }
     }
 

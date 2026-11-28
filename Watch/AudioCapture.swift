@@ -97,6 +97,9 @@ final class AudioCapture: AudioCapturing {
     }
 
     func listen(tuning: Tuning, window: TimeInterval) {
+        if sessionActive, !engine.isRunning {
+            try? engine.start()
+        }
         guard sessionActive, engine.isRunning else {
             onEvent?(.failed)
             return
@@ -206,10 +209,14 @@ final class AudioCapture: AudioCapturing {
     private func receive(_ batch: CapturedSamples) {
         guard let started = listeningSince, batch.hostTime >= started, !batch.samples.isEmpty else { return }
         if let time = batch.sampleTime {
-            // If the bounded stream overflowed, a discontinuous utterance must never be uploaded.
             if let expectedSampleTime, expectedSampleTime != time {
-                fail(.failed)
-                return
+                if writer != nil {
+                    fail(.failed)
+                    return
+                }
+                // Before speech begins, reset pre-roll buffer rather than aborting on wake-up jitter.
+                preRoll.clear()
+                pendingFrame.removeAll(keepingCapacity: true)
             }
             expectedSampleTime = time + AVAudioFramePosition(batch.samples.count)
         }

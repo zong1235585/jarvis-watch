@@ -28,6 +28,15 @@
     <string>Для прогноза погоды рядом с вами Джарвис передаст на ваш сервер координаты района с точностью до 0,1 градуса.</string>
     <key>NSContactsUsageDescription</key>
     <string>Джарвис ищет имя контакта только на часах, чтобы позвонить по вашему голосовому запросу.</string>
+    <key>NSRemindersFullAccessUsageDescription</key>
+    <string>Джарвис прочитает активные напоминания и передаст их с голосом на ваш сервер.</string>
+    <key>NSMotionUsageDescription</key>
+    <string>Джарвис определяет текущую физическую активность (ходьба, бег, покой) и передаёт её с голосом на ваш сервер.</string>
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSAllowsLocalNetworking</key>
+        <true/>
+    </dict>
     <key>NSLocationDefaultAccuracyReduced</key>
     <true/>
     <key>WKApplication</key>

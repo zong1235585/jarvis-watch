@@ -13,6 +13,7 @@ protocol ObservableObject: AnyObject {}
     @Published private(set) var speech = ""
     @Published private(set) var lastError = ""
     @Published private(set) var healthStatus = ""
+    @Published private(set) var progressMessage = ""
     @Published private(set) var level = 0.0
     @Published private(set) var turn = 0
     @Published private(set) var timeline = DebugTimeline()
@@ -33,11 +34,11 @@ protocol ObservableObject: AnyObject {}
     private var listenLimit: Task<Void, Never>?
     private var listenDeadline = 0.0
     private var feedback: [Task<Void, Never>] = []
-    private var speakingFiller = false
     private var lastVoiceEnd: TimeInterval?
     private var testingSpeech = false
     private var pendingCall: PendingCallState?
     private var callRetries = 0
+    private var activeJobID: String?
 
     init(audio: any AudioCapturing, speaker: any Speaking, cues: any CuePlaying,
          api: any VoiceAPIClient, clock: any SessionClock = SystemSessionClock(),
@@ -81,6 +82,7 @@ protocol ObservableObject: AnyObject {}
         transcript = ""
         speech = ""
         lastError = ""
+        progressMessage = ""
         timeline = DebugTimeline(start: clock.now)
         mark("session_started")
         state = .cue
@@ -199,6 +201,7 @@ protocol ObservableObject: AnyObject {}
         listenLimit?.cancel()
         state = .processing
         level = 0
+        progressMessage = "Отправка…"
         activeFile = file
         let requestTurn = turn
         cues.haptic(.click)
@@ -207,16 +210,68 @@ protocol ObservableObject: AnyObject {}
         stageTask = Task {
             guard isAt(.processing, id), turn == requestTurn else { return }
             do {
-                let reply = try await api.upload(file: file, sessionID: id, turn: requestTurn)
+                var reply = try await api.upload(file: file, sessionID: id, turn: requestTurn)
                 guard isAt(.processing, id), turn == requestTurn else { return }
                 mark("upload_finished")
-                stopFeedback()
                 releaseFile()
+                if reply.status == "pending", let jobID = reply.job_id, !jobID.isEmpty {
+                    activeJobID = jobID
+                    transcript = reply.transcript
+                    progressMessage = reply.progress ?? "Думаю…"
+                    mark("job_started")
+                    reply = try await waitForJob(jobID, id: id, requestTurn: requestTurn)
+                    guard isAt(.processing, id), turn == requestTurn else { return }
+                    activeJobID = nil
+                    mark("job_finished")
+                }
+                progressMessage = ""
+                stopFeedback()
                 accept(reply, id: id)
+            } catch is CancellationError {
+                return
             } catch {
                 guard isAt(.processing, id), turn == requestTurn else { return }
+                activeJobID = nil
+                progressMessage = ""
                 mark("upload_failed")
                 fail((error as? LocalizedError)?.errorDescription ?? "Нет связи с сервером")
+            }
+        }
+    }
+
+    private func waitForJob(_ jobID: String, id: UUID, requestTurn: Int) async throws -> VoiceReply {
+        var transientErrors = 0
+        while true {
+            try await clock.sleep(until: clock.now + 1.0)
+            guard isAt(.processing, id), turn == requestTurn, activeJobID == jobID else {
+                throw CancellationError()
+            }
+            do {
+                let polled = try await api.pollJob(id: jobID)
+                guard isAt(.processing, id), turn == requestTurn, activeJobID == jobID else {
+                    throw CancellationError()
+                }
+                transientErrors = 0
+                if polled.status == "pending" {
+                    if let progress = polled.progress, !progress.isEmpty {
+                        progressMessage = progress
+                    }
+                    continue
+                }
+                return polled
+            } catch let error as VoiceAPIError {
+                guard isAt(.processing, id), turn == requestTurn, activeJobID == jobID else {
+                    throw CancellationError()
+                }
+                switch error {
+                case .connection, .timeout:
+                    transientErrors += 1
+                    if transientErrors >= 8 { throw error }
+                    progressMessage = "Восстанавливаю связь…"
+                    try await clock.sleep(until: clock.now + 0.5)
+                default:
+                    throw error
+                }
             }
         }
     }
@@ -225,14 +280,6 @@ protocol ObservableObject: AnyObject {}
         if tuning.processingSound { cues.startThinking() }
         feedback.append(repeating(every: tuning.hapticInterval, id: id) { [weak self] in
             self?.cues.haptic(.click)
-        })
-        feedback.append(timer(after: tuning.fillerAfter) { [weak self] in
-            guard let self, self.isAt(.processing, id) else { return }
-            self.speakingFiller = true
-            await self.speaker.speak("Секунду", rate: Float(self.tuning.ttsRate))
-            guard self.isAt(.processing, id) else { return }
-            self.speakingFiller = false
-            self.lastVoiceEnd = self.clock.now
         })
         feedback.append(timer(after: tuning.processingTimeout) { [weak self] in
             guard let self, self.isAt(.processing, id) else { return }
@@ -526,6 +573,12 @@ protocol ObservableObject: AnyObject {}
     }
 
     private func cancelStage() {
+        if let jobID = activeJobID {
+            activeJobID = nil
+            let client = api
+            Task { await client.cancelJob(id: jobID) }
+        }
+        progressMessage = ""
         stageTask?.cancel()
         stageTask = nil
         listenLimit?.cancel()
@@ -537,10 +590,6 @@ protocol ObservableObject: AnyObject {}
     private func stopFeedback() {
         feedback.forEach { $0.cancel() }
         feedback.removeAll()
-        if speakingFiller {
-            lastVoiceEnd = clock.now
-            speakingFiller = false
-        }
         cues.stop()
         speaker.stop()
     }
