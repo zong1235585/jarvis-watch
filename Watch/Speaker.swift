@@ -9,6 +9,7 @@ final class Speaker: NSObject, Speaking, AVSpeechSynthesizerDelegate {
     private var current: (utterance: AVSpeechUtterance, continuation: CheckedContinuation<Void, Never>)?
     private var replyTask: Task<Void, Never>?
     private var replyPlayer: AVAudioPlayer?
+    private var nextReplyPlayer: AVAudioPlayer?
 
     init(engine: AVAudioEngine, api: any VoiceAPIClient) {
         self.engine = engine
@@ -23,31 +24,109 @@ final class Speaker: NSObject, Speaking, AVSpeechSynthesizerDelegate {
     }
 
     func speakReply(_ text: String, rate: Float) async {
+        await speak(reply: VoiceReply(status: "ok", speech: text), rate: rate)
+    }
+
+    func speak(reply: VoiceReply, rate: Float) async {
         guard !Task.isCancelled else { return }
         stop()
-        let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleaned = reply.speech.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty else { return }
         guard RussianVoices.selection == RussianVoices.ruslan else {
             await speakNative(cleaned, rate: rate)
             return
         }
-        let chunks = Self.splitForSpeech(cleaned, limit: 450)
+        let serverChunks = (reply.audio_chunks?.isEmpty == false) ? reply.audio_chunks : nil
+        let chunks = serverChunks ?? Self.splitForSpeech(cleaned, firstLimit: 160, nextLimit: 450)
+        let preloadedChunk0 = reply.audio_b64.flatMap { Data(base64Encoded: $0) }
+        let apiClient = api
+
         let task = Task { @MainActor in
-            for chunk in chunks {
-                guard !Task.isCancelled else { return }
-                let data = try? await api.speechAudio(text: chunk, rate: rate)
-                guard !Task.isCancelled else { return }
-                guard let data, let player = try? AVAudioPlayer(data: data), player.play() else {
-                    await speakNative(chunk, rate: rate)
-                    continue
+            var prefetched: [Int: Task<Data?, Never>] = [:]
+            if let preloadedChunk0, !preloadedChunk0.isEmpty {
+                prefetched[0] = Task { preloadedChunk0 }
+            }
+            func ensurePrefetch(_ index: Int) -> Task<Data?, Never>? {
+                guard index < chunks.count else { return nil }
+                if let existing = prefetched[index] { return existing }
+                let text = chunks[index]
+                let fetch = Task<Data?, Never> {
+                    try? await apiClient.speechAudio(text: text, rate: rate)
                 }
-                replyPlayer = player
-                defer {
-                    player.stop()
-                    if replyPlayer === player { replyPlayer = nil }
+                prefetched[index] = fetch
+                return fetch
+            }
+
+            if chunks.count > 1 {
+                _ = ensurePrefetch(1)
+                if chunks.count > 2 { _ = ensurePrefetch(2) }
+            }
+
+            var preloadedPlayer: AVAudioPlayer?
+            defer {
+                prefetched.values.forEach { $0.cancel() }
+                preloadedPlayer?.stop()
+                nextReplyPlayer?.stop()
+                nextReplyPlayer = nil
+            }
+
+            for index in chunks.indices {
+                guard !Task.isCancelled else { return }
+                let chunk = chunks[index]
+                if index + 2 < chunks.count { _ = ensurePrefetch(index + 2) }
+
+                let currentPlayer: AVAudioPlayer
+                if let ready = preloadedPlayer {
+                    currentPlayer = ready
+                    preloadedPlayer = nil
+                    if !currentPlayer.isPlaying { currentPlayer.play() }
+                } else {
+                    let data = await ensurePrefetch(index)?.value
+                    prefetched.removeValue(forKey: index)
+                    guard !Task.isCancelled else { return }
+                    guard let data, let player = try? AVAudioPlayer(data: data), player.prepareToPlay(), player.play() else {
+                        await speakNative(chunk, rate: rate)
+                        continue
+                    }
+                    currentPlayer = player
                 }
-                while player.isPlaying && !Task.isCancelled {
-                    do { try await Task.sleep(for: .milliseconds(80)) } catch { return }
+
+                replyPlayer = currentPlayer
+                var queuedNextTask = ensurePrefetch(index + 1)
+                var preparedNext: AVAudioPlayer?
+                var handoffScheduled = false
+
+                while !Task.isCancelled {
+                    if let nextTask = queuedNextTask, preparedNext == nil {
+                        // Fetch and pre-buffer next player ahead of time cleanly without stalling current playback.
+                        if let nextData = await nextTask.value, !Task.isCancelled,
+                           let candidate = try? AVAudioPlayer(data: nextData),
+                           candidate.prepareToPlay() {
+                            preparedNext = candidate
+                            prefetched.removeValue(forKey: index + 1)
+                        }
+                        queuedNextTask = nil
+                    }
+
+                    if let candidate = preparedNext, !handoffScheduled {
+                        let remaining = currentPlayer.duration - currentPlayer.currentTime
+                        if currentPlayer.isPlaying && remaining > 0.015 && remaining <= 0.25 {
+                            if candidate.play(atTime: currentPlayer.deviceCurrentTime + remaining) {
+                                nextReplyPlayer = candidate
+                                preloadedPlayer = candidate
+                                handoffScheduled = true
+                            }
+                        }
+                    }
+
+                    if !currentPlayer.isPlaying { break }
+                    do { try await Task.sleep(for: .milliseconds(25)) } catch { return }
+                }
+
+                currentPlayer.stop()
+                if replyPlayer === currentPlayer { replyPlayer = nil }
+                if let candidate = preparedNext, !handoffScheduled {
+                    preloadedPlayer = candidate
                 }
             }
         }
@@ -55,26 +134,36 @@ final class Speaker: NSObject, Speaking, AVSpeechSynthesizerDelegate {
         await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
     }
 
-    nonisolated static func splitForSpeech(_ text: String, limit: Int = 450) -> [String] {
-        guard text.unicodeScalars.count > limit else { return [text] }
+    nonisolated static func splitForSpeech(_ text: String, limit: Int) -> [String] {
+        splitForSpeech(text, firstLimit: limit, nextLimit: limit)
+    }
+
+    nonisolated static func splitForSpeech(_ text: String, firstLimit: Int = 160, nextLimit: Int = 450) -> [String] {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        guard trimmed.unicodeScalars.count > firstLimit else { return [trimmed] }
         var chunks: [String] = []
-        var remaining = Substring(text).trimmingCharacters(in: .whitespacesAndNewlines)
+        var remaining = Substring(trimmed)
+        var currentLimit = firstLimit
         while !remaining.isEmpty {
-            if remaining.unicodeScalars.count <= limit {
-                chunks.append(remaining)
+            if remaining.unicodeScalars.count <= currentLimit {
+                chunks.append(String(remaining))
                 break
             }
-            let endIdx = remaining.unicodeScalars.index(remaining.startIndex, offsetBy: limit)
+            let endIdx = remaining.unicodeScalars.index(remaining.startIndex, offsetBy: currentLimit)
             let prefix = remaining[..<endIdx]
-            let breakIdx = prefix.lastIndex(where: { $0 == "." || $0 == "!" || $0 == "?" })
+            let sentenceIdx = prefix.lastIndex(where: { $0 == "." || $0 == "!" || $0 == "?" })
                 .map { remaining.index(after: $0) }
-                ?? prefix.lastIndex(where: { $0.isWhitespace })
-                ?? endIdx
+            let clauseIdx = currentLimit == firstLimit
+                ? prefix.lastIndex(where: { $0 == ";" || $0 == ":" || $0 == "," }).map { remaining.index(after: $0) }
+                : nil
+            let breakIdx = sentenceIdx ?? clauseIdx ?? prefix.lastIndex(where: { $0.isWhitespace }) ?? endIdx
             let piece = remaining[..<breakIdx].trimmingCharacters(in: .whitespacesAndNewlines)
             chunks.append(piece.isEmpty ? String(prefix) : piece)
             remaining = remaining[breakIdx...].trimmingCharacters(in: .whitespacesAndNewlines)
+            currentLimit = nextLimit
         }
-        return chunks.isEmpty ? [text] : chunks
+        return chunks.isEmpty ? [trimmed] : chunks
     }
 
     private func speakNative(_ text: String, rate: Float) async {
@@ -108,6 +197,8 @@ final class Speaker: NSObject, Speaking, AVSpeechSynthesizerDelegate {
         replyTask = nil
         replyPlayer?.stop()
         replyPlayer = nil
+        nextReplyPlayer?.stop()
+        nextReplyPlayer = nil
         let continuation = current?.continuation
         current = nil
         synthesizer.stopSpeaking(at: .immediate)

@@ -47,12 +47,17 @@ import SwiftUI
 
 @MainActor private final class TestSpeaker: Speaking {
     var lines: [String] = []
+    var replies: [VoiceReply] = []
     var hold = false
     private var waiting: CheckedContinuation<Void, Never>?
 
     func speak(_ text: String, rate: Float) async {
         lines.append(text)
         if hold { await withCheckedContinuation { waiting = $0 } }
+    }
+    func speak(reply: VoiceReply, rate: Float) async {
+        replies.append(reply)
+        await speak(reply.speech, rate: rate)
     }
     func stop() {
         let continuation = waiting
@@ -76,12 +81,18 @@ import SwiftUI
     var reply: VoiceReply?
     var pollOutcomes: [Result<VoiceReply, Error>] = []
     var requests: [(UUID, Int)] = []
+    var modes: [VoiceCaptureMode] = []
+    var pollSeqs: [(String, Int, Double)] = []
     var cancelledJobIDs: [String] = []
     var cancelled = false
     var pending: CheckedContinuation<VoiceReply, Error>?
     func upload(file: URL, sessionID: UUID, turn: Int) async throws -> VoiceReply {
+        try await upload(file: file, sessionID: sessionID, turn: turn, mode: .normal, ttsRate: 0.5)
+    }
+    func upload(file: URL, sessionID: UUID, turn: Int, mode: VoiceCaptureMode, ttsRate: Float) async throws -> VoiceReply {
         XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
         requests.append((sessionID, turn))
+        modes.append(mode)
         if let reply { return reply }
         return try await withTaskCancellationHandler {
             try Task.checkCancellation()
@@ -95,6 +106,10 @@ import SwiftUI
         }
     }
     func pollJob(id: String) async throws -> VoiceReply {
+        try await pollJob(id: id, afterSeq: 0, waitSeconds: 0)
+    }
+    func pollJob(id: String, afterSeq: Int, waitSeconds: Double) async throws -> VoiceReply {
+        pollSeqs.append((id, afterSeq, waitSeconds))
         guard !pollOutcomes.isEmpty else { return VoiceReply(status: "end", speech: "Готово") }
         return try pollOutcomes.removeFirst().get()
     }
@@ -490,6 +505,24 @@ final class SessionTests: XCTestCase {
         await until { h.controller.state == .idle }
         XCTAssertEqual(h.controller.lastError, "Не удалось открыть звонок")
         XCTAssertEqual(h.caller.dialedURLs.map(\.absoluteString), ["tel:+79990001122"])
+    }
+
+    @MainActor func testDictationModeSendsDictationHeaderAndForwardsInlineAudio() async throws {
+        let h = Harness()
+        h.api.reply = VoiceReply(
+            status: "ok", transcript: "Купить лампочки", speech: "Записал в заметки.",
+            listen: true, audio_b64: Data("stub".utf8).base64EncodedString(),
+            audio_chunks: ["Записал в заметки."]
+        )
+        h.controller.startDictation(tuning: h.tuning)
+        await until { h.controller.state == .waitingSpeech }
+        XCTAssertEqual(h.controller.captureMode, .dictation)
+        try h.utterance()
+        await until { h.controller.state == .waitingSpeech && h.controller.turn == 2 }
+        XCTAssertEqual(h.api.modes, [.dictation])
+        XCTAssertNotNil(h.speaker.replies.first?.audio_b64)
+        h.controller.interrupt()
+        XCTAssertEqual(h.controller.captureMode, .normal)
     }
 }
 

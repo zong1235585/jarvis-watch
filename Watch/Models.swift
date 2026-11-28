@@ -44,14 +44,18 @@ struct VoiceReply: Decodable, Equatable, Sendable {
     var action: ClientAction? = nil
     var job_id: String? = nil
     var progress: String? = nil
+    var seq: Int? = nil
+    var audio_b64: String? = nil
+    var audio_chunks: [String]? = nil
 
     private enum CodingKeys: String, CodingKey {
-        case status, transcript, speech, listen, timings, action, job_id, progress
+        case status, transcript, speech, listen, timings, action, job_id, progress, seq, audio_b64, audio_chunks
     }
 
     init(status: String, transcript: String = "", speech: String = "", listen: Bool = false,
          timings: VoiceTimings = .init(), action: ClientAction? = nil,
-         job_id: String? = nil, progress: String? = nil) {
+         job_id: String? = nil, progress: String? = nil,
+         seq: Int? = nil, audio_b64: String? = nil, audio_chunks: [String]? = nil) {
         self.status = status
         self.transcript = transcript
         self.speech = speech
@@ -60,6 +64,9 @@ struct VoiceReply: Decodable, Equatable, Sendable {
         self.action = action
         self.job_id = job_id
         self.progress = progress
+        self.seq = seq
+        self.audio_b64 = audio_b64
+        self.audio_chunks = audio_chunks
     }
 
     init(from decoder: Decoder) throws {
@@ -72,6 +79,9 @@ struct VoiceReply: Decodable, Equatable, Sendable {
         action = try values.decodeIfPresent(ClientAction.self, forKey: .action)
         job_id = try values.decodeIfPresent(String.self, forKey: .job_id)
         progress = try values.decodeIfPresent(String.self, forKey: .progress)
+        seq = try values.decodeIfPresent(Int.self, forKey: .seq)
+        audio_b64 = try values.decodeIfPresent(String.self, forKey: .audio_b64)
+        audio_chunks = try values.decodeIfPresent([String].self, forKey: .audio_chunks)
     }
 }
 

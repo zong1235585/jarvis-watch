@@ -119,9 +119,17 @@ final class VoiceAPITests: XCTestCase {
         XCTAssertEqual((record["location"] as? [String: Any])?["exact"] as? Bool, true)
 
         let longText = Array(repeating: "Это длинное предложение для проверки разбивки.", count: 15).joined(separator: " ")
-        let chunks = Speaker.splitForSpeech(longText, limit: 450)
+        let chunks = Speaker.splitForSpeech(longText, firstLimit: 160, nextLimit: 450)
         XCTAssertGreaterThan(chunks.count, 1)
-        XCTAssertTrue(chunks.allSatisfy { $0.unicodeScalars.count <= 450 })
+        XCTAssertLessThanOrEqual(chunks[0].unicodeScalars.count, 160)
+        XCTAssertTrue(chunks.dropFirst().allSatisfy { $0.unicodeScalars.count <= 450 })
+
+        let json = """
+        {"status":"pending","job_id":"abc","seq":3,"progress":"Читаю…","audio_chunks":["Раз.","Два."]}
+        """
+        let decoded = try JSONDecoder().decode(VoiceReply.self, from: Data(json.utf8))
+        XCTAssertEqual(decoded.seq, 3)
+        XCTAssertEqual(decoded.audio_chunks, ["Раз.", "Два."])
     }
 
     func testMultipartHasExactFieldsBoundaryAndUnmodifiedBinaryPayload() throws {

@@ -17,6 +17,7 @@ protocol ObservableObject: AnyObject {}
     @Published private(set) var level = 0.0
     @Published private(set) var turn = 0
     @Published private(set) var timeline = DebugTimeline()
+    @Published private(set) var captureMode: VoiceCaptureMode = .normal
 
     private let audio: any AudioCapturing
     private let speaker: any Speaking
@@ -68,11 +69,20 @@ protocol ObservableObject: AnyObject {}
         }
     }
 
+    func startDictation(tuning: Tuning) {
+        start(tuning: tuning, mode: .dictation)
+    }
+
     func start(tuning: Tuning) {
+        start(tuning: tuning, mode: .normal)
+    }
+
+    func start(tuning: Tuning, mode: VoiceCaptureMode) {
         guard state == .idle else { return }
         speaker.stop()
         testingSpeech = false
         self.tuning = tuning
+        captureMode = mode
         lastVoiceEnd = nil
         clearPendingCall()
         let id = UUID()
@@ -204,13 +214,16 @@ protocol ObservableObject: AnyObject {}
         progressMessage = "Отправка…"
         activeFile = file
         let requestTurn = turn
+        let requestMode = captureMode
+        let requestRate = Float(tuning.ttsRate)
         cues.haptic(.click)
         mark("upload_started")
         startFeedback(id)
         stageTask = Task {
             guard isAt(.processing, id), turn == requestTurn else { return }
             do {
-                var reply = try await api.upload(file: file, sessionID: id, turn: requestTurn)
+                var reply = try await api.upload(file: file, sessionID: id, turn: requestTurn,
+                                                 mode: requestMode, ttsRate: requestRate)
                 guard isAt(.processing, id), turn == requestTurn else { return }
                 mark("upload_finished")
                 releaseFile()
@@ -219,7 +232,7 @@ protocol ObservableObject: AnyObject {}
                     transcript = reply.transcript
                     progressMessage = reply.progress ?? "Думаю…"
                     mark("job_started")
-                    reply = try await waitForJob(jobID, id: id, requestTurn: requestTurn)
+                    reply = try await waitForJob(jobID, initialSeq: reply.seq ?? 0, id: id, requestTurn: requestTurn)
                     guard isAt(.processing, id), turn == requestTurn else { return }
                     activeJobID = nil
                     mark("job_finished")
@@ -239,19 +252,21 @@ protocol ObservableObject: AnyObject {}
         }
     }
 
-    private func waitForJob(_ jobID: String, id: UUID, requestTurn: Int) async throws -> VoiceReply {
+    private func waitForJob(_ jobID: String, initialSeq: Int, id: UUID, requestTurn: Int) async throws -> VoiceReply {
         var transientErrors = 0
+        var lastSeq = initialSeq
         while true {
-            try await clock.sleep(until: clock.now + 1.0)
+            try await clock.sleep(until: clock.now + 0.05)
             guard isAt(.processing, id), turn == requestTurn, activeJobID == jobID else {
                 throw CancellationError()
             }
             do {
-                let polled = try await api.pollJob(id: jobID)
+                let polled = try await api.pollJob(id: jobID, afterSeq: lastSeq, waitSeconds: 12)
                 guard isAt(.processing, id), turn == requestTurn, activeJobID == jobID else {
                     throw CancellationError()
                 }
                 transientErrors = 0
+                if let seq = polled.seq, seq > lastSeq { lastSeq = seq }
                 if polled.status == "pending" {
                     if let progress = polled.progress, !progress.isEmpty {
                         progressMessage = progress
@@ -310,7 +325,7 @@ protocol ObservableObject: AnyObject {}
                 guard isAt(.speaking, id) else { return }
                 if !reply.speech.isEmpty {
                     mark("tts_started")
-                    await speaker.speakReply(reply.speech, rate: Float(tuning.ttsRate))
+                    await speaker.speak(reply: reply, rate: Float(tuning.ttsRate))
                     guard isAt(.speaking, id) else { return }
                     mark("tts_finished")
                     lastVoiceEnd = clock.now
@@ -601,6 +616,7 @@ protocol ObservableObject: AnyObject {}
         cancelStage()
         audio.stop()
         clearPendingCall()
+        captureMode = .normal
         level = 0
         mark("session_finished")
         state = .idle

@@ -272,6 +272,10 @@ final class VoiceAPI: VoiceAPIClient {
     }
 
     func upload(file: URL, sessionID: UUID, turn: Int) async throws -> VoiceReply {
+        try await upload(file: file, sessionID: sessionID, turn: turn, mode: .normal, ttsRate: Float(Tuning().ttsRate))
+    }
+
+    func upload(file: URL, sessionID: UUID, turn: Int, mode: VoiceCaptureMode, ttsRate: Float) async throws -> VoiceReply {
         guard !token.isEmpty, !token.contains("\r"), !token.contains("\n") else {
             throw VoiceAPIError.notConfigured
         }
@@ -285,6 +289,11 @@ final class VoiceAPI: VoiceAPIClient {
             request.setValue("Bearer \(self.token)", forHTTPHeaderField: "Authorization")
             request.setValue("1", forHTTPHeaderField: "ngrok-skip-browser-warning")
             request.setValue("1", forHTTPHeaderField: "X-Async-Jobs")
+            request.setValue("1", forHTTPHeaderField: "X-Inline-Audio")
+            request.setValue(String(format: "%.2f", ttsRate), forHTTPHeaderField: "X-TTS-Rate")
+            if mode == .dictation {
+                request.setValue("dictation", forHTTPHeaderField: "X-Voice-Mode")
+            }
             request.setValue(sessionID.uuidString, forHTTPHeaderField: "X-Session-Id")
             request.setValue(String(turn), forHTTPHeaderField: "X-Turn")
             request.setValue("multipart/form-data; boundary=\(multipart.boundary)", forHTTPHeaderField: "Content-Type")
@@ -303,12 +312,27 @@ final class VoiceAPI: VoiceAPIClient {
     }
 
     func pollJob(id: String) async throws -> VoiceReply {
+        try await pollJob(id: id, afterSeq: 0, waitSeconds: 0)
+    }
+
+    func pollJob(id: String, afterSeq: Int, waitSeconds: Double) async throws -> VoiceReply {
         guard !token.isEmpty else { throw VoiceAPIError.notConfigured }
         let fallbackURL = try orderedEndpoints()[0]
         let baseURL = preferredURL ?? fallbackURL
-        var request = URLRequest(url: baseURL.appendingPathComponent("voice/jobs/\(id)"))
+        let url: URL
+        if waitSeconds > 0,
+           var comps = URLComponents(url: baseURL.appendingPathComponent("voice/jobs/\(id)"), resolvingAgainstBaseURL: false) {
+            comps.queryItems = [
+                URLQueryItem(name: "wait", value: String(Int(min(max(waitSeconds, 1), 20)))),
+                URLQueryItem(name: "after", value: String(max(0, afterSeq))),
+            ]
+            url = comps.url ?? baseURL.appendingPathComponent("voice/jobs/\(id)")
+        } else {
+            url = baseURL.appendingPathComponent("voice/jobs/\(id)")
+        }
+        var request = URLRequest(url: url)
         request.httpMethod = "GET"
-        request.timeoutInterval = 12
+        request.timeoutInterval = max(12, waitSeconds + 8)
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.setValue("1", forHTTPHeaderField: "ngrok-skip-browser-warning")
         do {

@@ -84,6 +84,20 @@ struct ContentView: View {
             .accessibilityLabel(appearance.actionLabel ?? appearance.title)
             .accessibilityHint(appearance.actionHint)
             Text(appearance.title).font(.headline).minimumScaleFactor(0.75)
+            if controller.state == .idle {
+                Button {
+                    controller.startDictation(tuning: tuning)
+                } label: {
+                    Label("Быстрая заметка", systemImage: "note.text.badge.plus")
+                        .font(.caption2)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+            } else if controller.captureMode == .dictation {
+                Text("Режим заметки в Obsidian")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
             if controller.state == .processing, !controller.progressMessage.isEmpty {
                 Text(controller.progressMessage)
                     .font(.caption2)
@@ -201,7 +215,7 @@ private struct SettingsPage: View {
                     Text("watchOS ограничивает продлённые сессии специальными категориями приложений.")
                         .font(.caption2).foregroundStyle(.secondary)
                 }
-                Text("Версия 1.3.0 (5) · Claude Code")
+                Text("Версия 1.4.0 (6) · Claude Code")
                     .font(.caption2).foregroundStyle(.secondary)
             }.padding(.bottom)
         }

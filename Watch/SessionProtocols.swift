@@ -11,6 +11,10 @@ enum CaptureEvent {
 enum SessionTone { case start, end, error, quietEnd, missed }
 enum SessionHaptic { case start, stop, click, success, failure }
 
+enum VoiceCaptureMode: String, Sendable {
+    case normal, dictation
+}
+
 @MainActor protocol AudioCapturing: AnyObject {
     func start(onEvent: @escaping @MainActor (CaptureEvent) -> Void) async throws
     func listen(tuning: Tuning, window: TimeInterval)
@@ -28,23 +32,33 @@ enum SessionHaptic { case start, stop, click, success, failure }
 @MainActor protocol Speaking: AnyObject {
     func speak(_ text: String, rate: Float) async
     func speakReply(_ text: String, rate: Float) async
+    func speak(reply: VoiceReply, rate: Float) async
     func stop()
 }
 
 extension Speaking {
     func speakReply(_ text: String, rate: Float) async { await speak(text, rate: rate) }
+    func speak(reply: VoiceReply, rate: Float) async { await speakReply(reply.speech, rate: rate) }
 }
 
 @MainActor protocol VoiceAPIClient {
     func upload(file: URL, sessionID: UUID, turn: Int) async throws -> VoiceReply
+    func upload(file: URL, sessionID: UUID, turn: Int, mode: VoiceCaptureMode, ttsRate: Float) async throws -> VoiceReply
     func pollJob(id: String) async throws -> VoiceReply
+    func pollJob(id: String, afterSeq: Int, waitSeconds: Double) async throws -> VoiceReply
     func cancelJob(id: String) async
     func health() async throws -> String
     func speechAudio(text: String, rate: Float) async throws -> Data
 }
 
 extension VoiceAPIClient {
+    func upload(file: URL, sessionID: UUID, turn: Int, mode: VoiceCaptureMode, ttsRate: Float) async throws -> VoiceReply {
+        try await upload(file: file, sessionID: sessionID, turn: turn)
+    }
     func pollJob(id: String) async throws -> VoiceReply { throw VoiceAPIError.invalidResponse }
+    func pollJob(id: String, afterSeq: Int, waitSeconds: Double) async throws -> VoiceReply {
+        try await pollJob(id: id)
+    }
     func cancelJob(id: String) async {}
     func speechAudio(text: String, rate: Float) async throws -> Data { throw VoiceAPIError.notConfigured }
 }
