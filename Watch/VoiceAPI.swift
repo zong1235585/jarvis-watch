@@ -304,7 +304,8 @@ final class VoiceAPI: VoiceAPIClient {
 
     func pollJob(id: String) async throws -> VoiceReply {
         guard !token.isEmpty else { throw VoiceAPIError.notConfigured }
-        let baseURL = preferredURL ?? (try orderedEndpoints().first)!
+        let fallbackURL = try orderedEndpoints()[0]
+        let baseURL = preferredURL ?? fallbackURL
         var request = URLRequest(url: baseURL.appendingPathComponent("voice/jobs/\(id)"))
         request.httpMethod = "GET"
         request.timeoutInterval = 12
@@ -331,7 +332,8 @@ final class VoiceAPI: VoiceAPIClient {
     func speechAudio(text: String, rate: Float) async throws -> Data {
         guard !token.isEmpty, !token.contains("\r"), !token.contains("\n"),
               text.unicodeScalars.count <= 480 else { throw VoiceAPIError.notConfigured }
-        let baseURL = preferredURL ?? (try orderedEndpoints().first)!
+        let fallbackURL = try orderedEndpoints()[0]
+        let baseURL = preferredURL ?? fallbackURL
         var request = URLRequest(url: baseURL.appendingPathComponent("speech"))
         request.httpMethod = "POST"
         request.timeoutInterval = 18
