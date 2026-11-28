@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 import Foundation
 import SideSign
 
@@ -16,14 +17,19 @@ struct StandaloneWatchArchive {
     private static let maxExpandedSize: Int64 = 192 * 1024 * 1024
     private static let maxEntries = 4096
 
-    /// The caller owns a fresh, private directory for the entire job.
-    static func unpack(_ url: URL, in workingDirectory: URL) throws -> Self {
-        let manager = FileManager.default
-        let values = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
-        guard values.isRegularFile == true, let size = values.fileSize,
+    static func inputSize(at url: URL) throws -> Int {
+        let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+        guard values.isRegularFile == true, values.isSymbolicLink != true, let size = values.fileSize,
               (22...maxArchiveSize).contains(size) else {
             throw WatchArchiveError("Выберите ZIP или IPA размером до 64 МБ.")
         }
+        return size
+    }
+
+    /// The caller owns a fresh, private directory for the entire job.
+    static func unpack(_ url: URL, in workingDirectory: URL) throws -> Self {
+        let manager = FileManager.default
+        let size = try inputSize(at: url)
         let expectedCount = try checkedDirectoryCount(at: url, size: size)
         let archive = try Archive.Reader.open(at: url)
         let entries = try archive.entries()

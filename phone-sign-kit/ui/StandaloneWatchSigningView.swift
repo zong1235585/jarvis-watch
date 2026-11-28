@@ -1,5 +1,7 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 #if os(iOS)
 import Foundation
+import SideSign
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
@@ -190,12 +192,9 @@ private final class StandaloneWatchSigningController: UIViewController, UIDocume
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         var coordinationError: NSError?
         var readError: Error?
-        NSFileCoordinator().coordinate(readingItemAt: source, options: [], error: &coordinationError) { url in
+        NSFileCoordinator(filePresenter: nil).coordinate(readingItemAt: source, options: [], error: &coordinationError) { url in
             do {
-                let values = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
-                guard values.isRegularFile == true, let size = values.fileSize, (22...64 * 1024 * 1024).contains(size) else {
-                    throw WatchArchiveError("Выберите ZIP или IPA размером до 64 МБ.")
-                }
+                _ = try StandaloneWatchArchive.inputSize(at: url)
                 try FileManager.default.copyItem(at: url, to: destination)
             } catch { readError = error }
         }
@@ -207,9 +206,12 @@ private final class StandaloneWatchSigningController: UIViewController, UIDocume
     }
 
     @objc private func signArchive() {
-        guard !busy, let selected, let device = udid.text?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !device.isEmpty else { return }
+        guard !busy, let selected else { return }
         view.endEditing(true)
+        guard let device = try? WatchBundleSupport.validateUDID(udid.text ?? "") else {
+            setBusy(false, "Проверьте UDID Apple Watch. Он содержит 40 шестнадцатеричных знаков или 8 и 16 знаков через дефис.")
+            return
+        }
         let job = workspace.appendingPathComponent("job", isDirectory: true)
         signed = nil
         setBusy(true, "Проверка и распаковка приложения…")
