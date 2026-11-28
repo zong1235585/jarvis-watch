@@ -49,11 +49,8 @@ struct ContentView: View {
         .onAppear {
             let open = openURL
             controller.setURLOpener { url in
-                await withCheckedContinuation { continuation in
-                    open(url) { accepted in
-                        continuation.resume(returning: accepted)
-                    }
-                }
+                open(url)
+                return true
             }
         }
         .onChange(of: phase, initial: true) { _, _ in activate() }
