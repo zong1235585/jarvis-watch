@@ -1,0 +1,72 @@
+name: Build iPhone Watch signer
+on:
+  workflow_dispatch:
+  push:
+    branches: [iphone-watch-signer]
+    paths:
+      - .github/workflows/iphone-watch-signer.yml
+      - phone-sign-kit/**
+permissions:
+  contents: read
+concurrency:
+  group: iphone-watch-signer-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 90
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
+      WATCH_BUILD_DIR: /Users/runner/watch-sign-build
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare verified Fairway sources
+        id: sources
+        run: |
+          set -euo pipefail
+          bash phone-sign-kit/build/build.sh prepare
+          cache_id=$( {
+            rustc -V
+            xcodebuild -version
+            shasum -a 256 "$WATCH_BUILD_DIR/SideStore-Refresh-GroupFix-source.zip"
+            sed -n '/^native() {/,/^}/p' phone-sign-kit/build/build.sh
+          } | shasum -a 256 | cut -d' ' -f1)
+          echo "cache_id=$cache_id" >> "$GITHUB_OUTPUT"
+      - name: Restore tested iOS bridge
+        id: bridge
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: /Users/runner/watch-sign-build/native
+          key: watch-bridge-${{ runner.arch }}-${{ steps.sources.outputs.cache_id }}
+      - name: Test and compile native bridge
+        if: steps.bridge.outputs.cache-hit != 'true'
+        run: bash phone-sign-kit/build/build.sh native
+      - name: Save tested iOS bridge
+        if: steps.bridge.outputs.cache-hit != 'true'
+        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: /Users/runner/watch-sign-build/native
+          key: watch-bridge-${{ runner.arch }}-${{ steps.sources.outputs.cache_id }}
+      - name: Build iPhone signer, run signing tests and package sources
+        if: hashFiles('phone-sign-kit/feature/apply.py') != '' && hashFiles('phone-sign-kit/ui/apply.py') != ''
+        run: bash phone-sign-kit/build/build.sh app
+      - name: Save IPA and corresponding source
+        if: hashFiles('phone-sign-kit/feature/apply.py') != '' && hashFiles('phone-sign-kit/ui/apply.py') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: iPhone-Watch-Signer
+          path: /Users/runner/watch-sign-build/dist/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Save build and signing test logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: iPhone-Watch-Signer-logs
+          path: |
+            /Users/runner/watch-sign-build/logs/*.log
+            /Users/runner/watch-sign-build/native/native-tests.log
+          if-no-files-found: ignore
+          retention-days: 7
