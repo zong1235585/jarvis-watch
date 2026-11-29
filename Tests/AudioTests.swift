@@ -62,6 +62,23 @@ final class AudioPrerollTests: XCTestCase {
         XCTAssertLessThan(after, 0.001)
     }
 
+    @MainActor func testTransientSiriActivationErrorsAreClassifiedForRetry() {
+        let retryable: [AVAudioSession.ErrorCode] = [
+            .siriIsRecording,
+            .cannotStartRecording,
+            .cannotInterruptOthers,
+            .resourceNotAvailable,
+        ]
+        for code in retryable {
+            let error = NSError(domain: NSOSStatusErrorDomain, code: code.rawValue)
+            XCTAssertTrue(AudioCapture.isTransientActivationError(error))
+        }
+        XCTAssertFalse(AudioCapture.isTransientActivationError(
+            NSError(domain: NSOSStatusErrorDomain, code: AVAudioSession.ErrorCode.badParam.rawValue)
+        ))
+        XCTAssertFalse(AudioCapture.isTransientActivationError(URLError(.cannotConnectToHost)))
+    }
+
     private func meanSquare(_ samples: Slice<UnsafeBufferPointer<Float>>) -> Float {
         samples.reduce(0) { $0 + $1 * $1 } / Float(samples.count)
     }

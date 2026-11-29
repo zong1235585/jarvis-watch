@@ -52,48 +52,88 @@ final class AudioCapture: AudioCapturing {
             try Task.checkCancellation()
             guard permitted else { throw CaptureFailure.permissionDenied }
 
-            let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playAndRecord, mode: .default)
-            try? session.setAllowHapticsAndSystemSoundsDuringRecording(true)
-            try session.setActive(true)
-            sessionActive = true
-
-            let input = engine.inputNode
-            let format = input.outputFormat(forBus: 0)
-            guard input.inputFormat(forBus: 0).channelCount > 0,
-                  format.channelCount > 0, format.sampleRate > 0,
-                  format.commonFormat == .pcmFormatFloat32 else {
-                throw CaptureFailure.unavailable
-            }
-            if format.sampleRate != MonoM4AWriter.sampleRate {
-                guard let monoInput = AVAudioFormat(standardFormatWithSampleRate: format.sampleRate, channels: 1),
-                      let monoOutput = AVAudioFormat(standardFormatWithSampleRate: MonoM4AWriter.sampleRate, channels: 1),
-                      let sampleConverter = AVAudioConverter(from: monoInput, to: monoOutput) else {
-                    throw CaptureFailure.unavailable
-                }
-                sampleConverter.primeMethod = .none
-                converter = sampleConverter
-            }
-
-            self.onEvent = onEvent
-
-            let (stream, continuation) = AsyncStream.makeStream(of: CapturedSamples.self, bufferingPolicy: .bufferingNewest(8))
-            input.installTap(onBus: 0, bufferSize: 1_024, format: format, block: Self.makeTap(continuation))
-            tapInstalled = true
-            engine.prepare()
-            try engine.start()
-            observeInterruptions(session: session, id: id)
-
-            inputTask = Task { [weak self] in
-                for await batch in stream {
-                    guard let self, self.sessionID == id, !Task.isCancelled else { break }
-                    self.receive(batch)
+            // Retry briefly when Siri / Raise-to-Speak is finishing its audio session handoff.
+            let retryDelaysNs: [UInt64] = [150_000_000, 150_000_000, 200_000_000, 200_000_000, 250_000_000]
+            var attempt = 0
+            while true {
+                do {
+                    let stream = try activateAndStartEngine(onEvent: onEvent, id: id)
+                    inputTask = Task { [weak self] in
+                        for await batch in stream {
+                            guard let self, self.sessionID == id, !Task.isCancelled else { break }
+                            self.receive(batch)
+                        }
+                    }
+                    break
+                } catch {
+                    cleanAudioEngine()
+                    guard attempt < retryDelaysNs.count, Self.isTransientActivationError(error) else {
+                        throw error
+                    }
+                    let delay = retryDelaysNs[attempt]
+                    attempt += 1
+                    try await Task.sleep(nanoseconds: delay)
+                    guard sessionID == id else { throw CancellationError() }
+                    try Task.checkCancellation()
                 }
             }
         } catch {
             stop()
             throw error
         }
+    }
+
+    private func activateAndStartEngine(
+        onEvent: @escaping @MainActor (CaptureEvent) -> Void,
+        id: UUID
+    ) throws -> AsyncStream<CapturedSamples> {
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.playAndRecord, mode: .default)
+        try? session.setAllowHapticsAndSystemSoundsDuringRecording(true)
+        try session.setActive(true)
+        sessionActive = true
+
+        let input = engine.inputNode
+        let format = input.outputFormat(forBus: 0)
+        guard input.inputFormat(forBus: 0).channelCount > 0,
+              format.channelCount > 0, format.sampleRate > 0,
+              format.commonFormat == .pcmFormatFloat32 else {
+            throw CaptureFailure.unavailable
+        }
+        if format.sampleRate != MonoM4AWriter.sampleRate {
+            guard let monoInput = AVAudioFormat(standardFormatWithSampleRate: format.sampleRate, channels: 1),
+                  let monoOutput = AVAudioFormat(standardFormatWithSampleRate: MonoM4AWriter.sampleRate, channels: 1),
+                  let sampleConverter = AVAudioConverter(from: monoInput, to: monoOutput) else {
+                throw CaptureFailure.unavailable
+            }
+            sampleConverter.primeMethod = .none
+            converter = sampleConverter
+        }
+
+        self.onEvent = onEvent
+
+        let (stream, continuation) = AsyncStream.makeStream(of: CapturedSamples.self, bufferingPolicy: .bufferingNewest(8))
+        input.installTap(onBus: 0, bufferSize: 1_024, format: format, block: Self.makeTap(continuation))
+        tapInstalled = true
+        engine.prepare()
+        try engine.start()
+        observeInterruptions(session: session, id: id)
+        return stream
+    }
+
+    static func isTransientActivationError(_ error: Error) -> Bool {
+        if let captureError = error as? CaptureFailure {
+            return captureError == .unavailable
+        }
+        let nsError = error as NSError
+        guard nsError.domain == NSOSStatusErrorDomain else { return false }
+        let transientCodes: Set<Int> = [
+            AVAudioSession.ErrorCode.siriIsRecording.rawValue,
+            AVAudioSession.ErrorCode.cannotStartRecording.rawValue,
+            AVAudioSession.ErrorCode.cannotInterruptOthers.rawValue,
+            AVAudioSession.ErrorCode.resourceNotAvailable.rawValue,
+        ]
+        return transientCodes.contains(nsError.code)
     }
 
     func listen(tuning: Tuning, window: TimeInterval) {
@@ -150,31 +190,34 @@ final class AudioCapture: AudioCapturing {
         pendingFrame.removeAll(keepingCapacity: true)
     }
 
-    func stop() {
-        sessionID = nil
-        listeningSince = nil
+    private func cleanAudioEngine() {
         onEvent = nil
-        detector = nil
         for observer in observers {
             NotificationCenter.default.removeObserver(observer)
         }
         observers.removeAll()
-        inputTask?.cancel()
-        inputTask = nil
-
-        cuePlayer.stop()
         if tapInstalled {
             engine.inputNode.removeTap(onBus: 0)
             engine.stop()
             tapInstalled = false
         }
         converter = nil
-        discardRecording()
-
         if sessionActive {
             try? AVAudioSession.sharedInstance().setActive(false)
             sessionActive = false
         }
+    }
+
+    func stop() {
+        sessionID = nil
+        listeningSince = nil
+        detector = nil
+        inputTask?.cancel()
+        inputTask = nil
+
+        cuePlayer.stop()
+        cleanAudioEngine()
+        discardRecording()
     }
 
     private nonisolated static func makeTap(

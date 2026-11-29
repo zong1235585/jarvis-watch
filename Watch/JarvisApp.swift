@@ -26,6 +26,7 @@ struct JarvisApp: App {
         )
         runtime.onExpiration = { [weak session] in session?.interrupt() }
         _controller = StateObject(wrappedValue: session)
+        JarvisShortcuts.updateAppShortcutParameters()
     }
 
     var body: some Scene {
@@ -36,7 +37,17 @@ struct JarvisApp: App {
 struct JarvisShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(intent: StartJarvisIntent(),
-                    phrases: ["\(.applicationName)", "Начать разговор с \(.applicationName)"],
+                    phrases: [
+                        "\(.applicationName)",
+                        "Начать разговор с \(.applicationName)",
+                        "Привет \(.applicationName)",
+                        "Эй \(.applicationName)",
+                        "Слушай \(.applicationName)",
+                        "Запусти \(.applicationName)",
+                        "Включи \(.applicationName)",
+                        "Спроси \(.applicationName)",
+                        "Поговорить с \(.applicationName)",
+                    ],
                     shortTitle: "Начать разговор", systemImageName: "mic.fill")
     }
 }

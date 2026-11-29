@@ -1,3 +1,4 @@
+import AppIntents
 import SwiftUI
 
 struct ForegroundLaunch {
@@ -146,6 +147,7 @@ private struct SettingsPage: View {
     @State private var testing = false
     @State private var showCueSheet = false
     @State private var showVoiceSheet = false
+    @State private var showSiriTip = true
 
     private var selectedCueTitle: String {
         (CueMode(rawValue: mode) ?? .tone).title
@@ -164,6 +166,13 @@ private struct SettingsPage: View {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Настройки").font(.headline)
                 Toggle("Старт при открытии", isOn: $autoStart)
+                VStack(alignment: .leading, spacing: 6) {
+                    SiriTipView(intent: StartJarvisIntent(), isVisible: $showSiriTip)
+                    Text("Чтобы открывать голосом без нажатий, включите на часах «Настройки → Siri → Поднесение и разговор» и говорите у запястья «Джарвис» или «Открой Джарвис».")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 SelectionRowButton(title: "Сигнал старта", value: selectedCueTitle) {
                     showCueSheet = true
                 }
@@ -217,7 +226,7 @@ private struct SettingsPage: View {
                     Text("watchOS ограничивает продлённые сессии специальными категориями приложений.")
                         .font(.caption2).foregroundStyle(.secondary)
                 }
-                Text("Версия 1.4.1 (7) · Claude Code")
+                Text("Версия 1.4.2 (8) · Claude Code")
                     .font(.caption2).foregroundStyle(.secondary)
             }.padding(.bottom)
         }
