@@ -44,7 +44,7 @@ struct JarvisWidgetBundle: WidgetBundle {
 struct JarvisWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "JarvisVoice", provider: Provider()) { _ in WidgetFace() }
-            .configurationDisplayName("Джарвис")
+            .configurationDisplayName("ИИ")
             .description("Открыть голосовой разговор.")
             .supportedFamilies([.accessoryRectangular, .accessoryCircular])
     }
@@ -54,10 +54,10 @@ struct JarvisVoiceControl: ControlWidget {
     var body: some ControlWidgetConfiguration {
         StaticControlConfiguration(kind: "JarvisVoiceControl") {
             ControlWidgetButton(action: StartJarvisIntent()) {
-                Label("Спросить Джарвиса", systemImage: "mic.fill")
+                Label("Спросить ИИ", systemImage: "mic.fill")
             }
         }
-        .displayName("Джарвис")
+        .displayName("ИИ")
         .description("Начать голосовой разговор.")
     }
 }

@@ -168,7 +168,7 @@ private struct SettingsPage: View {
                 Toggle("Старт при открытии", isOn: $autoStart)
                 VStack(alignment: .leading, spacing: 6) {
                     SiriTipView(intent: StartJarvisIntent(), isVisible: $showSiriTip)
-                    Text("Чтобы открывать голосом без нажатий, включите на часах «Настройки → Siri → Поднесение и разговор» и говорите у запястья «Джарвис» или «Открой Джарвис».")
+                    Text("Скажите «Сири, открой ИИ» или «Сири, ИИ». При включении «Настройки → Siri → Поднесение и разговор» можно говорить «ИИ» у запястья без слова «Сири».")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -226,7 +226,7 @@ private struct SettingsPage: View {
                     Text("watchOS ограничивает продлённые сессии специальными категориями приложений.")
                         .font(.caption2).foregroundStyle(.secondary)
                 }
-                Text("Версия 1.4.2 (8) · Claude Code")
+                Text("Версия 1.4.3 (9) · Claude Code")
                     .font(.caption2).foregroundStyle(.secondary)
             }.padding(.bottom)
         }

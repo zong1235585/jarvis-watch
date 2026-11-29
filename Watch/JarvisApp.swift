@@ -40,6 +40,7 @@ struct JarvisShortcuts: AppShortcutsProvider {
                     phrases: [
                         "\(.applicationName)",
                         "Начать разговор с \(.applicationName)",
+                        "Начни разговор с \(.applicationName)",
                         "Привет \(.applicationName)",
                         "Эй \(.applicationName)",
                         "Слушай \(.applicationName)",
