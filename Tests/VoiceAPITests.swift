@@ -177,70 +177,59 @@ final class VoiceAPITests: XCTestCase {
     }
 
     @MainActor func testVoiceAPIFastLocalProbeFailoverAndSpeechFallback() async throws {
-        StubURLProtocol.reset()
-        StubURLProtocol.handler = { request in
-            let url = try XCTUnwrap(request.url)
-            if url.host == "192.168.0.103" {
-                throw URLError(.cannotConnectToHost)
-            }
-            if url.path == "/voice/jobs/job-42" {
-                let data = Data(#"{"status":"end","transcript":"Тест","speech":"Готово."}"#.utf8)
-                let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1",
-                                           headerFields: ["Content-Type": "application/json"])!
-                return (resp, data)
-            }
-            if url.path == "/speech" {
-                let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1",
-                                           headerFields: ["Content-Type": "audio/mp4"])!
-                return (resp, Data([0x00, 0x00, 0x00, 0x18]))
-            }
-            throw URLError(.badURL)
-        }
-
-        let cfg = URLSessionConfiguration.ephemeral
-        cfg.protocolClasses = [StubURLProtocol.self]
-        let session = URLSession(configuration: cfg)
-
+        let log = TransportRecorder()
         let endpoints = Config.mergedEndpoints(
             bundledLocal: "http://192.168.0.103:8000",
             bundledPublic: "https://watch.cloudpub.ru"
         )
-        let api = VoiceAPI(endpoints: { endpoints }, token: String(repeating: "a", count: 32), session: session)
+        let api = VoiceAPI(
+            endpoints: { endpoints },
+            token: String(repeating: "a", count: 32),
+            transport: { request, _ in
+                let url = try XCTUnwrap(request.url)
+                log.record(url)
+                if url.host == "192.168.0.103" {
+                    throw URLError(.cannotConnectToHost)
+                }
+                if url.path == "/voice/jobs/job-42" {
+                    let data = Data(#"{"status":"end","transcript":"Тест","speech":"Готово."}"#.utf8)
+                    let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1",
+                                               headerFields: ["Content-Type": "application/json"])!
+                    return (data, resp)
+                }
+                if url.path == "/speech" {
+                    let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1",
+                                               headerFields: ["Content-Type": "audio/mp4"])!
+                    return (Data([0x00, 0x00, 0x00, 0x18]), resp)
+                }
+                throw URLError(.badURL)
+            }
+        )
 
         let polled = try await api.pollJob(id: "job-42", afterSeq: 0, waitSeconds: 1)
         XCTAssertEqual(polled.speech, "Готово.")
         let audio = try await api.speechAudio(text: "Готово.", rate: 0.5)
         XCTAssertEqual(audio, Data([0x00, 0x00, 0x00, 0x18]))
-        XCTAssertTrue(StubURLProtocol.requestedURLs.contains { $0.host == "192.168.0.103" && $0.path == "/health" })
-        XCTAssertFalse(StubURLProtocol.requestedURLs.contains { $0.host == "192.168.0.103" && $0.path == "/speech" })
+        let seen = log.urls
+        XCTAssertTrue(seen.contains { $0.host == "192.168.0.103" && $0.path == "/health" })
+        XCTAssertFalse(seen.contains { $0.host == "192.168.0.103" && $0.path == "/speech" })
     }
 }
 
-private final class StubURLProtocol: URLProtocol, @unchecked Sendable {
-    nonisolated(unsafe) static var handler: ((URLRequest) throws -> (HTTPURLResponse, Data))?
-    nonisolated(unsafe) static var requestedURLs: [URL] = []
+private final class TransportRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: [URL] = []
 
-    static func reset() {
-        handler = nil
-        requestedURLs = []
+    var urls: [URL] {
+        lock.lock()
+        defer { lock.unlock() }
+        return storage
     }
 
-    override class func canInit(with request: URLRequest) -> Bool { true }
-    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-
-    override func startLoading() {
-        if let url = request.url { Self.requestedURLs.append(url) }
-        do {
-            guard let handler = Self.handler else { throw URLError(.unknown) }
-            let (resp, data) = try handler(request)
-            client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
-            client?.urlProtocol(self, didLoad: data)
-            client?.urlProtocolDidFinishLoading(self)
-        } catch {
-            client?.urlProtocol(self, didFailWithError: error)
-        }
+    func record(_ url: URL) {
+        lock.lock()
+        storage.append(url)
+        lock.unlock()
     }
-
-    override func stopLoading() {}
 }
 

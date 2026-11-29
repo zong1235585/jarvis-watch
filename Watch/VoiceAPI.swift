@@ -187,11 +187,15 @@ struct VoiceMultipart {
 
 @MainActor
 final class VoiceAPI: VoiceAPIClient {
+    typealias Transport = @Sendable (URLRequest, Data?) async throws -> (Data, URLResponse)
+
     private let endpointsProvider: @MainActor () -> [URL]
     private let token: String
     private let session: URLSession
+    private let transport: Transport
     private let context: @MainActor () -> WatchVoiceContext?
     private var preferredURL: URL?
+    private var preferredURLExpiresAt: Date = .distantPast
     private var localReachabilityCache: [URL: (reachable: Bool, expiresAt: Date)] = [:]
 
     convenience init(baseURL: String, token: String, context: @escaping @MainActor () -> WatchVoiceContext? = { nil }) {
@@ -202,13 +206,15 @@ final class VoiceAPI: VoiceAPIClient {
 
     init(endpoints: @escaping @MainActor () -> [URL], token: String,
          session: URLSession? = nil,
+         transport: Transport? = nil,
          context: @escaping @MainActor () -> WatchVoiceContext? = { nil }) {
         self.endpointsProvider = endpoints
         self.context = context
         self.token = token.trimmingCharacters(in: .whitespacesAndNewlines)
 
+        let activeSession: URLSession
         if let session {
-            self.session = session
+            activeSession = session
         } else {
             let configuration = URLSessionConfiguration.ephemeral
             #if canImport(Darwin)
@@ -218,7 +224,20 @@ final class VoiceAPI: VoiceAPIClient {
             configuration.timeoutIntervalForResource = 240
             configuration.httpShouldSetCookies = false
             configuration.urlCache = nil
-            self.session = URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
+            activeSession = URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
+        }
+        self.session = activeSession
+        self.transport = transport ?? { request, uploadData in
+            if let uploadData {
+                #if os(Linux)
+                var req = request
+                req.httpBody = uploadData
+                return try await activeSession.data(for: req)
+                #else
+                return try await activeSession.upload(for: request, from: uploadData)
+                #endif
+            }
+            return try await activeSession.data(for: request)
         }
     }
 
@@ -247,7 +266,7 @@ final class VoiceAPI: VoiceAPIClient {
     private func orderedEndpoints() throws -> [URL] {
         let list = endpointsProvider()
         guard !list.isEmpty else { throw VoiceAPIError.notConfigured }
-        if let preferredURL, let idx = list.firstIndex(of: preferredURL), idx > 0 {
+        if let preferredURL, preferredURLExpiresAt > Date(), let idx = list.firstIndex(of: preferredURL), idx > 0 {
             var reordered = [list[idx]]
             reordered.append(contentsOf: list.enumerated().filter { $0.offset != idx }.map(\.element))
             return reordered
@@ -267,7 +286,7 @@ final class VoiceAPI: VoiceAPIClient {
         probe.httpMethod = "GET"
         probe.timeoutInterval = 1.8
         do {
-            let (_, response) = try await session.data(for: probe)
+            let (_, response) = try await transport(probe, nil)
             let ok = (response as? HTTPURLResponse)?.statusCode == 200
             localReachabilityCache[baseURL] = (ok, Date().addingTimeInterval(ok ? 15 : 5))
             return ok
@@ -288,12 +307,16 @@ final class VoiceAPI: VoiceAPIClient {
             let hasMore = index < candidates.count - 1
             if probeLocalFirst, !(await probeLocalIfNeeded(baseURL, hasFallback: hasMore)) {
                 lastError = VoiceAPIError.connection
-                if preferredURL == baseURL { preferredURL = nil }
+                if preferredURL == baseURL {
+                    preferredURL = nil
+                    preferredURLExpiresAt = .distantPast
+                }
                 continue
             }
             do {
                 let value = try await operation(baseURL)
                 preferredURL = baseURL
+                preferredURLExpiresAt = Date().addingTimeInterval(30)
                 if let host = baseURL.host?.lowercased(), Self.isLocalNetworkHost(host) {
                     localReachabilityCache[baseURL] = (true, Date().addingTimeInterval(15))
                 }
@@ -303,7 +326,10 @@ final class VoiceAPI: VoiceAPIClient {
                 if let host = baseURL.host?.lowercased(), Self.isLocalNetworkHost(host) {
                     localReachabilityCache[baseURL] = (false, Date().addingTimeInterval(5))
                 }
-                if preferredURL == baseURL { preferredURL = nil }
+                if preferredURL == baseURL {
+                    preferredURL = nil
+                    preferredURLExpiresAt = .distantPast
+                }
                 if case .unauthorized = error { throw error }
                 if case .notConfigured = error { throw error }
                 if case .invalidResponse = error { throw error }
@@ -312,7 +338,10 @@ final class VoiceAPI: VoiceAPIClient {
                 if let host = baseURL.host?.lowercased(), Self.isLocalNetworkHost(host) {
                     localReachabilityCache[baseURL] = (false, Date().addingTimeInterval(5))
                 }
-                if preferredURL == baseURL { preferredURL = nil }
+                if preferredURL == baseURL {
+                    preferredURL = nil
+                    preferredURLExpiresAt = .distantPast
+                }
                 lastError = error
             }
         }
@@ -334,7 +363,7 @@ final class VoiceAPI: VoiceAPIClient {
             var request = URLRequest(url: baseURL.appendingPathComponent("voice"))
             request.httpMethod = "POST"
             let host = baseURL.host?.lowercased() ?? ""
-            request.timeoutInterval = Self.isLocalNetworkHost(host) ? 20 : 45
+            request.timeoutInterval = Self.isLocalNetworkHost(host) ? 8 : 45
             request.setValue("Bearer \(self.token)", forHTTPHeaderField: "Authorization")
             request.setValue("1", forHTTPHeaderField: "ngrok-skip-browser-warning")
             request.setValue("1", forHTTPHeaderField: "X-Async-Jobs")
@@ -347,12 +376,7 @@ final class VoiceAPI: VoiceAPIClient {
             request.setValue(String(turn), forHTTPHeaderField: "X-Turn")
             request.setValue("multipart/form-data; boundary=\(multipart.boundary)", forHTTPHeaderField: "Content-Type")
             do {
-                #if os(Linux)
-                request.httpBody = multipart.data
-                let (data, response) = try await self.session.data(for: request)
-                #else
-                let (data, response) = try await self.session.upload(for: request, from: multipart.data)
-                #endif
+                let (data, response) = try await self.transport(request, multipart.data)
                 return try self.decode(VoiceReply.self, data: data, response: response)
             } catch {
                 throw self.translate(error)
@@ -384,7 +408,7 @@ final class VoiceAPI: VoiceAPIClient {
             request.setValue("Bearer \(self.token)", forHTTPHeaderField: "Authorization")
             request.setValue("1", forHTTPHeaderField: "ngrok-skip-browser-warning")
             do {
-                let (data, response) = try await self.session.data(for: request)
+                let (data, response) = try await self.transport(request, nil)
                 return try self.decode(VoiceReply.self, data: data, response: response)
             } catch {
                 throw self.translate(error)
@@ -400,7 +424,7 @@ final class VoiceAPI: VoiceAPIClient {
             request.timeoutInterval = 5
             request.setValue("Bearer \(self.token)", forHTTPHeaderField: "Authorization")
             request.setValue("1", forHTTPHeaderField: "ngrok-skip-browser-warning")
-            let (_, response) = try await self.session.data(for: request)
+            let (_, response) = try await self.transport(request, nil)
             guard let http = response as? HTTPURLResponse, http.statusCode == 200 || http.statusCode == 404 else {
                 throw VoiceAPIError.connection
             }
@@ -421,7 +445,7 @@ final class VoiceAPI: VoiceAPIClient {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = bodyData
             do {
-                let (audio, response) = try await self.session.data(for: request)
+                let (audio, response) = try await self.transport(request, nil)
                 guard let http = response as? HTTPURLResponse else {
                     throw VoiceAPIError.invalidResponse
                 }
@@ -447,7 +471,7 @@ final class VoiceAPI: VoiceAPIClient {
             request.timeoutInterval = Self.isLocalNetworkHost(host) ? 3 : 8
             request.setValue("1", forHTTPHeaderField: "ngrok-skip-browser-warning")
             do {
-                let (data, response) = try await self.session.data(for: request)
+                let (data, response) = try await self.transport(request, nil)
                 let reply = try self.decode(HealthReply.self, data: data, response: response)
                 guard reply.status == "ok", ["connected", "disconnected"].contains(reply.telegram) else {
                     throw VoiceAPIError.invalidResponse
