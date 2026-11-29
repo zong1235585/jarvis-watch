@@ -1,7 +1,18 @@
 import Foundation
 
-enum CueMode: String, CaseIterable {
+enum CueMode: String, CaseIterable, Identifiable {
     case tone, phrase, both, none
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .tone: "Тон"
+        case .phrase: "«Слушаю»"
+        case .both: "Тон и голос"
+        case .none: "Без звука"
+        }
+    }
 }
 
 struct Tuning {

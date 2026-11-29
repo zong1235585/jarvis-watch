@@ -84,20 +84,6 @@ struct ContentView: View {
             .accessibilityLabel(appearance.actionLabel ?? appearance.title)
             .accessibilityHint(appearance.actionHint)
             Text(appearance.title).font(.headline).minimumScaleFactor(0.75)
-            if controller.state == .idle {
-                Button {
-                    controller.startDictation(tuning: tuning)
-                } label: {
-                    Label("Быстрая заметка", systemImage: "note.text.badge.plus")
-                        .font(.caption2)
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.mini)
-            } else if controller.captureMode == .dictation {
-                Text("Режим заметки в Obsidian")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
             if controller.state == .processing, !controller.progressMessage.isEmpty {
                 Text(controller.progressMessage)
                     .font(.caption2)
@@ -158,26 +144,43 @@ private struct SettingsPage: View {
     @AppStorage(Config.overrideURLKey) private var overrideURL = ""
     @State private var checking = false
     @State private var testing = false
+    @State private var showCueSheet = false
+    @State private var showVoiceSheet = false
+
+    private var selectedCueTitle: String {
+        (CueMode(rawValue: mode) ?? .tone).title
+    }
+
+    private var selectedVoiceTitle: String {
+        if voice == RussianVoices.ruslan { return "Руслан · с ПК" }
+        if let item = RussianVoices.installed.first(where: { $0.identifier == voice }) {
+            return RussianVoices.label(item)
+        }
+        return "Встроенный голос"
+    }
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 9) {
+            VStack(alignment: .leading, spacing: 10) {
                 Text("Настройки").font(.headline)
                 Toggle("Старт при открытии", isOn: $autoStart)
-                Picker("Сигнал старта", selection: $mode) {
-                    Text("Тон").tag("tone")
-                    Text("«Слушаю»").tag("phrase")
-                    Text("Тон и голос").tag("both")
-                    Text("Без звука").tag("none")
+                SelectionRowButton(title: "Сигнал старта", value: selectedCueTitle) {
+                    showCueSheet = true
                 }
                 Toggle("Звук ожидания", isOn: $processingSound)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Сервер и связь (без VPN)").font(.footnote).foregroundStyle(.secondary)
-                    TextField("Wi-Fi ПК: http://192.168.0.x:8000", text: $localURL)
+                    if !Config.bundledLocalURL.isEmpty {
+                        Text("Wi-Fi по умолчанию: \(Config.bundledLocalURL)")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    TextField("Свой Wi-Fi: http://192.168.0.x:8000", text: $localURL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .font(.caption2)
-                    TextField("Tuna/HTTPS (опц.)", text: $overrideURL)
+                    TextField("Свой HTTPS / Tuna / CloudPub", text: $overrideURL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .font(.caption2)
@@ -192,15 +195,14 @@ private struct SettingsPage: View {
                         Task { await controller.checkHealth(); checking = false }
                     }.disabled(checking)
                     if !controller.healthStatus.isEmpty {
-                        Text(controller.healthStatus).font(.footnote)
+                        Text(controller.healthStatus)
+                            .font(.footnote)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 ContextSettings()
-                Picker("Голос ответа", selection: $voice) {
-                    Text("Руслан · с ПК").tag(RussianVoices.ruslan)
-                    ForEach(RussianVoices.installed, id: \.identifier) { item in
-                        Text(RussianVoices.label(item)).tag(item.identifier)
-                    }
+                SelectionRowButton(title: "Голос ответа", value: selectedVoiceTitle) {
+                    showVoiceSheet = true
                 }
                 Button("Тестовая озвучка") {
                     testing = true
@@ -215,9 +217,91 @@ private struct SettingsPage: View {
                     Text("watchOS ограничивает продлённые сессии специальными категориями приложений.")
                         .font(.caption2).foregroundStyle(.secondary)
                 }
-                Text("Версия 1.4.0 (6) · Claude Code")
+                Text("Версия 1.4.1 (7) · Claude Code")
                     .font(.caption2).foregroundStyle(.secondary)
             }.padding(.bottom)
+        }
+        .sheet(isPresented: $showCueSheet) {
+            OptionSheet(title: "Сигнал старта",
+                        options: CueMode.allCases.map { SelectionOption(id: $0.rawValue, label: $0.title) },
+                        selection: $mode)
+        }
+        .sheet(isPresented: $showVoiceSheet) {
+            let voiceOptions = [SelectionOption(id: RussianVoices.ruslan, label: "Руслан · с ПК")]
+                + RussianVoices.installed.map { SelectionOption(id: $0.identifier, label: RussianVoices.label($0)) }
+            OptionSheet(title: "Голос ответа", options: voiceOptions, selection: $voice)
+        }
+    }
+}
+
+private struct SelectionOption: Identifiable {
+    let id: String
+    let label: String
+}
+
+@MainActor
+private struct SelectionRowButton: View {
+    let title: String
+    let value: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(value)
+                        .font(.body)
+                        .foregroundStyle(.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 6)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.bordered)
+    }
+}
+
+@MainActor
+private struct OptionSheet: View {
+    let title: String
+    let options: [SelectionOption]
+    @Binding var selection: String
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(options) { option in
+                    Button {
+                        selection = option.id
+                        dismiss()
+                    } label: {
+                        HStack(spacing: 8) {
+                            Text(option.label)
+                                .font(.body)
+                                .foregroundStyle(.primary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 4)
+                            if selection == option.id {
+                                Image(systemName: "checkmark")
+                                    .foregroundStyle(.green)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
+            }
+            .navigationTitle(title)
         }
     }
 }

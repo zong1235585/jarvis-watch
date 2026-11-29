@@ -192,6 +192,7 @@ final class VoiceAPI: VoiceAPIClient {
     private let session: URLSession
     private let context: @MainActor () -> WatchVoiceContext?
     private var preferredURL: URL?
+    private var localReachabilityCache: [URL: (reachable: Bool, expiresAt: Date)] = [:]
 
     convenience init(baseURL: String, token: String, context: @escaping @MainActor () -> WatchVoiceContext? = { nil }) {
         let trimmed = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -200,20 +201,25 @@ final class VoiceAPI: VoiceAPIClient {
     }
 
     init(endpoints: @escaping @MainActor () -> [URL], token: String,
+         session: URLSession? = nil,
          context: @escaping @MainActor () -> WatchVoiceContext? = { nil }) {
         self.endpointsProvider = endpoints
         self.context = context
         self.token = token.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        let configuration = URLSessionConfiguration.ephemeral
-        #if canImport(Darwin)
-        configuration.waitsForConnectivity = false
-        #endif
-        configuration.timeoutIntervalForRequest = 45
-        configuration.timeoutIntervalForResource = 240
-        configuration.httpShouldSetCookies = false
-        configuration.urlCache = nil
-        session = URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
+        if let session {
+            self.session = session
+        } else {
+            let configuration = URLSessionConfiguration.ephemeral
+            #if canImport(Darwin)
+            configuration.waitsForConnectivity = false
+            #endif
+            configuration.timeoutIntervalForRequest = 45
+            configuration.timeoutIntervalForResource = 240
+            configuration.httpShouldSetCookies = false
+            configuration.urlCache = nil
+            self.session = URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
+        }
     }
 
     nonisolated static func validatedServerURL(_ raw: String) -> URL? {
@@ -249,22 +255,64 @@ final class VoiceAPI: VoiceAPIClient {
         return list
     }
 
-    private func withFallback<Value>(_ operation: @MainActor (URL) async throws -> Value) async throws -> Value {
+    private func probeLocalIfNeeded(_ baseURL: URL, hasFallback: Bool) async -> Bool {
+        guard hasFallback, let host = baseURL.host?.lowercased(), Self.isLocalNetworkHost(host) else {
+            return true
+        }
+        let now = Date()
+        if let cached = localReachabilityCache[baseURL], cached.expiresAt > now {
+            return cached.reachable
+        }
+        var probe = URLRequest(url: baseURL.appendingPathComponent("health"))
+        probe.httpMethod = "GET"
+        probe.timeoutInterval = 1.8
+        do {
+            let (_, response) = try await session.data(for: probe)
+            let ok = (response as? HTTPURLResponse)?.statusCode == 200
+            localReachabilityCache[baseURL] = (ok, Date().addingTimeInterval(ok ? 15 : 5))
+            return ok
+        } catch {
+            localReachabilityCache[baseURL] = (false, Date().addingTimeInterval(5))
+            return false
+        }
+    }
+
+    private func withFallback<Value>(
+        probeLocalFirst: Bool = false,
+        _ operation: @MainActor (URL) async throws -> Value
+    ) async throws -> Value {
         let candidates = try orderedEndpoints()
         var lastError: Error = VoiceAPIError.connection
-        for baseURL in candidates {
+        for (index, baseURL) in candidates.enumerated() {
             try Task.checkCancellation()
+            let hasMore = index < candidates.count - 1
+            if probeLocalFirst, !(await probeLocalIfNeeded(baseURL, hasFallback: hasMore)) {
+                lastError = VoiceAPIError.connection
+                if preferredURL == baseURL { preferredURL = nil }
+                continue
+            }
             do {
                 let value = try await operation(baseURL)
                 preferredURL = baseURL
+                if let host = baseURL.host?.lowercased(), Self.isLocalNetworkHost(host) {
+                    localReachabilityCache[baseURL] = (true, Date().addingTimeInterval(15))
+                }
                 return value
             } catch let error as VoiceAPIError {
                 lastError = error
+                if let host = baseURL.host?.lowercased(), Self.isLocalNetworkHost(host) {
+                    localReachabilityCache[baseURL] = (false, Date().addingTimeInterval(5))
+                }
+                if preferredURL == baseURL { preferredURL = nil }
                 if case .unauthorized = error { throw error }
                 if case .notConfigured = error { throw error }
                 if case .invalidResponse = error { throw error }
             } catch {
                 if error is CancellationError { throw error }
+                if let host = baseURL.host?.lowercased(), Self.isLocalNetworkHost(host) {
+                    localReachabilityCache[baseURL] = (false, Date().addingTimeInterval(5))
+                }
+                if preferredURL == baseURL { preferredURL = nil }
                 lastError = error
             }
         }
@@ -282,10 +330,11 @@ final class VoiceAPI: VoiceAPIClient {
         try Task.checkCancellation()
         let audio = try Data(contentsOf: file)
         let multipart = VoiceMultipart(audio: audio, sessionID: sessionID, turn: turn, context: context())
-        return try await withFallback { baseURL in
+        return try await withFallback(probeLocalFirst: true) { baseURL in
             var request = URLRequest(url: baseURL.appendingPathComponent("voice"))
             request.httpMethod = "POST"
-            request.timeoutInterval = 45
+            let host = baseURL.host?.lowercased() ?? ""
+            request.timeoutInterval = Self.isLocalNetworkHost(host) ? 20 : 45
             request.setValue("Bearer \(self.token)", forHTTPHeaderField: "Authorization")
             request.setValue("1", forHTTPHeaderField: "ngrok-skip-browser-warning")
             request.setValue("1", forHTTPHeaderField: "X-Async-Jobs")
@@ -317,65 +366,85 @@ final class VoiceAPI: VoiceAPIClient {
 
     func pollJob(id: String, afterSeq: Int, waitSeconds: Double) async throws -> VoiceReply {
         guard !token.isEmpty else { throw VoiceAPIError.notConfigured }
-        let fallbackURL = try orderedEndpoints()[0]
-        let baseURL = preferredURL ?? fallbackURL
-        let url: URL
-        if waitSeconds > 0,
-           var comps = URLComponents(url: baseURL.appendingPathComponent("voice/jobs/\(id)"), resolvingAgainstBaseURL: false) {
-            comps.queryItems = [
-                URLQueryItem(name: "wait", value: String(Int(min(max(waitSeconds, 1), 20)))),
-                URLQueryItem(name: "after", value: String(max(0, afterSeq))),
-            ]
-            url = comps.url ?? baseURL.appendingPathComponent("voice/jobs/\(id)")
-        } else {
-            url = baseURL.appendingPathComponent("voice/jobs/\(id)")
-        }
-        var request = URLRequest(url: url)
-        request.httpMethod = "GET"
-        request.timeoutInterval = max(12, waitSeconds + 8)
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        request.setValue("1", forHTTPHeaderField: "ngrok-skip-browser-warning")
-        do {
-            let (data, response) = try await session.data(for: request)
-            return try decode(VoiceReply.self, data: data, response: response)
-        } catch {
-            throw translate(error)
+        return try await withFallback(probeLocalFirst: true) { baseURL in
+            let url: URL
+            if waitSeconds > 0,
+               var comps = URLComponents(url: baseURL.appendingPathComponent("voice/jobs/\(id)"), resolvingAgainstBaseURL: false) {
+                comps.queryItems = [
+                    URLQueryItem(name: "wait", value: String(Int(min(max(waitSeconds, 1), 20)))),
+                    URLQueryItem(name: "after", value: String(max(0, afterSeq))),
+                ]
+                url = comps.url ?? baseURL.appendingPathComponent("voice/jobs/\(id)")
+            } else {
+                url = baseURL.appendingPathComponent("voice/jobs/\(id)")
+            }
+            var request = URLRequest(url: url)
+            request.httpMethod = "GET"
+            request.timeoutInterval = max(12, waitSeconds + 8)
+            request.setValue("Bearer \(self.token)", forHTTPHeaderField: "Authorization")
+            request.setValue("1", forHTTPHeaderField: "ngrok-skip-browser-warning")
+            do {
+                let (data, response) = try await self.session.data(for: request)
+                return try self.decode(VoiceReply.self, data: data, response: response)
+            } catch {
+                throw self.translate(error)
+            }
         }
     }
 
     func cancelJob(id: String) async {
-        guard !token.isEmpty, let baseURL = preferredURL ?? endpointsProvider().first else { return }
-        var request = URLRequest(url: baseURL.appendingPathComponent("voice/jobs/\(id)"))
-        request.httpMethod = "DELETE"
-        request.timeoutInterval = 5
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        request.setValue("1", forHTTPHeaderField: "ngrok-skip-browser-warning")
-        _ = try? await session.data(for: request)
+        guard !token.isEmpty else { return }
+        _ = try? await withFallback(probeLocalFirst: true) { baseURL in
+            var request = URLRequest(url: baseURL.appendingPathComponent("voice/jobs/\(id)"))
+            request.httpMethod = "DELETE"
+            request.timeoutInterval = 5
+            request.setValue("Bearer \(self.token)", forHTTPHeaderField: "Authorization")
+            request.setValue("1", forHTTPHeaderField: "ngrok-skip-browser-warning")
+            let (_, response) = try await self.session.data(for: request)
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200 || http.statusCode == 404 else {
+                throw VoiceAPIError.connection
+            }
+            return true
+        }
     }
 
     func speechAudio(text: String, rate: Float) async throws -> Data {
         guard !token.isEmpty, !token.contains("\r"), !token.contains("\n"),
               text.unicodeScalars.count <= 480 else { throw VoiceAPIError.notConfigured }
-        let fallbackURL = try orderedEndpoints()[0]
-        let baseURL = preferredURL ?? fallbackURL
-        var request = URLRequest(url: baseURL.appendingPathComponent("speech"))
-        request.httpMethod = "POST"
-        request.timeoutInterval = 18
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        request.setValue("1", forHTTPHeaderField: "ngrok-skip-browser-warning")
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONSerialization.data(withJSONObject: ["text": text, "rate": rate])
-        let (audio, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200, http.mimeType == "audio/mp4",
-              !audio.isEmpty, audio.count <= 900_000 else { throw VoiceAPIError.invalidResponse }
-        return audio
+        let bodyData = try JSONSerialization.data(withJSONObject: ["text": text, "rate": rate])
+        return try await withFallback(probeLocalFirst: true) { baseURL in
+            var request = URLRequest(url: baseURL.appendingPathComponent("speech"))
+            request.httpMethod = "POST"
+            request.timeoutInterval = 18
+            request.setValue("Bearer \(self.token)", forHTTPHeaderField: "Authorization")
+            request.setValue("1", forHTTPHeaderField: "ngrok-skip-browser-warning")
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = bodyData
+            do {
+                let (audio, response) = try await self.session.data(for: request)
+                guard let http = response as? HTTPURLResponse else {
+                    throw VoiceAPIError.invalidResponse
+                }
+                guard http.statusCode == 200 else {
+                    throw http.statusCode == 401 ? VoiceAPIError.unauthorized : VoiceAPIError.server
+                }
+                guard let mime = http.mimeType?.lowercased(), ["audio/mp4", "audio/m4a"].contains(mime),
+                      !audio.isEmpty, audio.count <= 900_000 else {
+                    throw VoiceAPIError.invalidResponse
+                }
+                return audio
+            } catch {
+                throw self.translate(error)
+            }
+        }
     }
 
     func health() async throws -> String {
         try await withFallback { baseURL in
             var request = URLRequest(url: baseURL.appendingPathComponent("health"))
             request.httpMethod = "GET"
-            request.timeoutInterval = 8
+            let host = baseURL.host?.lowercased() ?? ""
+            request.timeoutInterval = Self.isLocalNetworkHost(host) ? 3 : 8
             request.setValue("1", forHTTPHeaderField: "ngrok-skip-browser-warning")
             do {
                 let (data, response) = try await self.session.data(for: request)
@@ -383,7 +452,7 @@ final class VoiceAPI: VoiceAPIClient {
                 guard reply.status == "ok", ["connected", "disconnected"].contains(reply.telegram) else {
                     throw VoiceAPIError.invalidResponse
                 }
-                let kind = Self.isLocalNetworkHost(baseURL.host?.lowercased() ?? "") ? "Wi-Fi" : "Сеть"
+                let kind = Self.isLocalNetworkHost(host) ? "Wi-Fi" : "Сеть"
                 return reply.telegram == "connected"
                     ? "Сервер на связи (\(kind)). Telegram подключён."
                     : "Сервер на связи (\(kind)). Telegram отключён."

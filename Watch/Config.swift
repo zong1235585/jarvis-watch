@@ -8,6 +8,7 @@ enum Config {
     private struct DeviceConfig: Decodable {
         let baseURL: String
         let token: String
+        let localBaseURL: String?
     }
 
     private static var privateSettings: DeviceConfig? {
@@ -19,22 +20,35 @@ enum Config {
         return nil
     }
 
-    static func serverEndpoints() -> [URL] {
+    nonisolated static func mergedEndpoints(
+        localOverride: String = "",
+        httpsOverride: String = "",
+        bundledLocal: String = "",
+        bundledPublic: String = ""
+    ) -> [URL] {
         var list: [URL] = []
-        let defaults = UserDefaults.standard
-        let localRaw = defaults.string(forKey: localURLKey) ?? ""
-        if let local = VoiceAPI.validatedServerURL(localRaw) {
-            list.append(local)
-        }
-        let overrideRaw = defaults.string(forKey: overrideURLKey) ?? ""
-        if let override = VoiceAPI.validatedServerURL(overrideRaw), !list.contains(override) {
-            list.append(override)
-        }
-        let bundledRaw = !Secrets.baseURL.isEmpty ? Secrets.baseURL : (privateSettings?.baseURL ?? "")
-        if let bundled = VoiceAPI.validatedServerURL(bundledRaw), !list.contains(bundled) {
-            list.append(bundled)
+        let trimmedLocal = localOverride.trimmingCharacters(in: .whitespacesAndNewlines)
+        let localCandidate = trimmedLocal.isEmpty ? bundledLocal : trimmedLocal
+        for raw in [localCandidate, httpsOverride, bundledPublic] {
+            if let url = VoiceAPI.validatedServerURL(raw), !list.contains(url) {
+                list.append(url)
+            }
         }
         return list
+    }
+
+    static var bundledLocalURL: String {
+        Secrets.baseURL.isEmpty ? (privateSettings?.localBaseURL ?? "") : ""
+    }
+
+    static func serverEndpoints() -> [URL] {
+        let defaults = UserDefaults.standard
+        return mergedEndpoints(
+            localOverride: defaults.string(forKey: localURLKey) ?? "",
+            httpsOverride: defaults.string(forKey: overrideURLKey) ?? "",
+            bundledLocal: Secrets.baseURL.isEmpty ? (privateSettings?.localBaseURL ?? "") : "",
+            bundledPublic: !Secrets.baseURL.isEmpty ? Secrets.baseURL : (privateSettings?.baseURL ?? "")
+        )
     }
 
     static var bundledBaseURL: String {
