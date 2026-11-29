@@ -128,10 +128,10 @@ final class AudioCapture: AudioCapturing {
         let nsError = error as NSError
         guard nsError.domain == NSOSStatusErrorDomain else { return false }
         let transientCodes: Set<Int> = [
-            AVAudioSession.ErrorCode.siriIsRecording.rawValue,
-            AVAudioSession.ErrorCode.cannotStartRecording.rawValue,
-            AVAudioSession.ErrorCode.cannotInterruptOthers.rawValue,
-            AVAudioSession.ErrorCode.resourceNotAvailable.rawValue,
+            Int(AVAudioSession.ErrorCode.siriIsRecording.rawValue),
+            Int(AVAudioSession.ErrorCode.cannotStartRecording.rawValue),
+            Int(AVAudioSession.ErrorCode.cannotInterruptOthers.rawValue),
+            Int(AVAudioSession.ErrorCode.resourceNotAvailable.rawValue),
         ]
         return transientCodes.contains(nsError.code)
     }

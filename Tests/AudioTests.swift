@@ -70,11 +70,11 @@ final class AudioPrerollTests: XCTestCase {
             .resourceNotAvailable,
         ]
         for code in retryable {
-            let error = NSError(domain: NSOSStatusErrorDomain, code: code.rawValue)
+            let error = NSError(domain: NSOSStatusErrorDomain, code: Int(code.rawValue))
             XCTAssertTrue(AudioCapture.isTransientActivationError(error))
         }
         XCTAssertFalse(AudioCapture.isTransientActivationError(
-            NSError(domain: NSOSStatusErrorDomain, code: AVAudioSession.ErrorCode.badParam.rawValue)
+            NSError(domain: NSOSStatusErrorDomain, code: Int(AVAudioSession.ErrorCode.badParam.rawValue))
         ))
         XCTAssertFalse(AudioCapture.isTransientActivationError(URLError(.cannotConnectToHost)))
     }
