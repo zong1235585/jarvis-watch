@@ -79,6 +79,26 @@ final class AudioPrerollTests: XCTestCase {
         XCTAssertFalse(AudioCapture.isTransientActivationError(URLError(.cannotConnectToHost)))
     }
 
+    func testAudioSessionOptionsRespectHeadphonesPreference() {
+        XCTAssertEqual(
+            AudioCapture.sessionOptions(useHeadphones: true),
+            [.allowBluetoothHFP, .allowBluetoothA2DP]
+        )
+        XCTAssertEqual(AudioCapture.sessionOptions(useHeadphones: false), [])
+    }
+
+    func testTuningReadsAndDefaultsUseHeadphonesPreference() {
+        let suiteName = "AudioTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        XCTAssertTrue(Tuning(defaults: defaults).useHeadphones)
+        defaults.set(false, forKey: Tuning.useHeadphonesKey)
+        XCTAssertFalse(Tuning(defaults: defaults).useHeadphones)
+        defaults.set(true, forKey: Tuning.useHeadphonesKey)
+        XCTAssertTrue(Tuning(defaults: defaults).useHeadphones)
+    }
+
     private func meanSquare(_ samples: Slice<UnsafeBufferPointer<Float>>) -> Float {
         samples.reduce(0) { $0 + $1 * $1 } / Float(samples.count)
     }

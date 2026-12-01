@@ -18,20 +18,45 @@ final class Speaker: NSObject, Speaking, AVSpeechSynthesizerDelegate {
         synthesizer.delegate = self
     }
 
-    func speak(_ text: String, rate: Float) async {
+    func speak(_ text: String, rate: Float, useHeadphones: Bool) async {
         stop()
-        await speakNative(text, rate: rate)
+        await withStandaloneAudioSessionIfNeeded(useHeadphones: useHeadphones) {
+            await speakNative(text, rate: rate)
+        }
     }
 
-    func speakReply(_ text: String, rate: Float) async {
-        await speak(reply: VoiceReply(status: "ok", speech: text), rate: rate)
+    func speakReply(_ text: String, rate: Float, useHeadphones: Bool) async {
+        await speak(reply: VoiceReply(status: "ok", speech: text), rate: rate, useHeadphones: useHeadphones)
     }
 
-    func speak(reply: VoiceReply, rate: Float) async {
+    func speak(reply: VoiceReply, rate: Float, useHeadphones: Bool) async {
         guard !Task.isCancelled else { return }
         stop()
         let cleaned = reply.speech.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty else { return }
+        await withStandaloneAudioSessionIfNeeded(useHeadphones: useHeadphones) {
+            await speakConfiguredReply(cleaned: cleaned, reply: reply, rate: rate)
+        }
+    }
+
+    private func withStandaloneAudioSessionIfNeeded<T>(
+        useHeadphones: Bool,
+        _ operation: () async -> T
+    ) async -> T {
+        let managedStandalone = !(engine?.isRunning ?? false)
+        if managedStandalone {
+            try? AudioCapture.configureAudioSession(useHeadphones: useHeadphones)
+        }
+        defer {
+            if managedStandalone, !(engine?.isRunning ?? false) {
+                try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            }
+        }
+        return await operation()
+    }
+
+    private func speakConfiguredReply(cleaned: String, reply: VoiceReply, rate: Float) async {
+        guard !Task.isCancelled else { return }
         guard RussianVoices.selection == RussianVoices.ruslan else {
             await speakNative(cleaned, rate: rate)
             return
@@ -182,7 +207,7 @@ final class Speaker: NSObject, Speaking, AVSpeechSynthesizerDelegate {
                     return
                 }
                 current = (utterance, continuation)
-                synthesizer.usesApplicationAudioSession = engine?.isRunning ?? false
+                synthesizer.usesApplicationAudioSession = true
                 synthesizer.speak(utterance)
             }
         } onCancel: {

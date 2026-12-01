@@ -16,10 +16,16 @@ enum VoiceCaptureMode: String, Sendable {
 }
 
 @MainActor protocol AudioCapturing: AnyObject {
-    func start(onEvent: @escaping @MainActor (CaptureEvent) -> Void) async throws
+    func start(useHeadphones: Bool, onEvent: @escaping @MainActor (CaptureEvent) -> Void) async throws
     func listen(tuning: Tuning, window: TimeInterval)
     func finishRecording()
     func stop()
+}
+
+extension AudioCapturing {
+    func start(onEvent: @escaping @MainActor (CaptureEvent) -> Void) async throws {
+        try await start(useHeadphones: true, onEvent: onEvent)
+    }
 }
 
 @MainActor protocol CuePlaying: AnyObject {
@@ -30,15 +36,28 @@ enum VoiceCaptureMode: String, Sendable {
 }
 
 @MainActor protocol Speaking: AnyObject {
-    func speak(_ text: String, rate: Float) async
-    func speakReply(_ text: String, rate: Float) async
-    func speak(reply: VoiceReply, rate: Float) async
+    func speak(_ text: String, rate: Float, useHeadphones: Bool) async
+    func speakReply(_ text: String, rate: Float, useHeadphones: Bool) async
+    func speak(reply: VoiceReply, rate: Float, useHeadphones: Bool) async
     func stop()
 }
 
 extension Speaking {
-    func speakReply(_ text: String, rate: Float) async { await speak(text, rate: rate) }
-    func speak(reply: VoiceReply, rate: Float) async { await speakReply(reply.speech, rate: rate) }
+    func speak(_ text: String, rate: Float) async {
+        await speak(text, rate: rate, useHeadphones: true)
+    }
+    func speakReply(_ text: String, rate: Float) async {
+        await speak(text, rate: rate, useHeadphones: true)
+    }
+    func speakReply(_ text: String, rate: Float, useHeadphones: Bool) async {
+        await speak(text, rate: rate, useHeadphones: useHeadphones)
+    }
+    func speak(reply: VoiceReply, rate: Float) async {
+        await speak(reply: reply, rate: rate, useHeadphones: true)
+    }
+    func speak(reply: VoiceReply, rate: Float, useHeadphones: Bool) async {
+        await speakReply(reply.speech, rate: rate, useHeadphones: useHeadphones)
+    }
 }
 
 @MainActor protocol VoiceAPIClient {

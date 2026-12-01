@@ -41,7 +41,24 @@ final class AudioCapture: AudioCapturing {
 
     private static let frameSize = 800
 
-    func start(onEvent: @escaping @MainActor (CaptureEvent) -> Void) async throws {
+    nonisolated static func sessionOptions(useHeadphones: Bool) -> AVAudioSession.CategoryOptions {
+        useHeadphones ? [.allowBluetoothHFP, .allowBluetoothA2DP] : []
+    }
+
+    static func configureAudioSession(
+        _ session: AVAudioSession = .sharedInstance(),
+        useHeadphones: Bool
+    ) throws {
+        try session.setCategory(
+            .playAndRecord,
+            mode: .default,
+            options: sessionOptions(useHeadphones: useHeadphones)
+        )
+        try? session.setAllowHapticsAndSystemSoundsDuringRecording(true)
+        try session.setActive(true)
+    }
+
+    func start(useHeadphones: Bool, onEvent: @escaping @MainActor (CaptureEvent) -> Void) async throws {
         stop()
         let id = UUID()
         sessionID = id
@@ -57,7 +74,7 @@ final class AudioCapture: AudioCapturing {
             var attempt = 0
             while true {
                 do {
-                    let stream = try activateAndStartEngine(onEvent: onEvent, id: id)
+                    let stream = try activateAndStartEngine(useHeadphones: useHeadphones, onEvent: onEvent, id: id)
                     inputTask = Task { [weak self] in
                         for await batch in stream {
                             guard let self, self.sessionID == id, !Task.isCancelled else { break }
@@ -84,13 +101,12 @@ final class AudioCapture: AudioCapturing {
     }
 
     private func activateAndStartEngine(
+        useHeadphones: Bool,
         onEvent: @escaping @MainActor (CaptureEvent) -> Void,
         id: UUID
     ) throws -> AsyncStream<CapturedSamples> {
         let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.playAndRecord, mode: .default)
-        try? session.setAllowHapticsAndSystemSoundsDuringRecording(true)
-        try session.setActive(true)
+        try Self.configureAudioSession(session, useHeadphones: useHeadphones)
         sessionActive = true
 
         let input = engine.inputNode
@@ -203,7 +219,7 @@ final class AudioCapture: AudioCapturing {
         }
         converter = nil
         if sessionActive {
-            try? AVAudioSession.sharedInstance().setActive(false)
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
             sessionActive = false
         }
     }

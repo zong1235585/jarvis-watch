@@ -35,9 +35,11 @@ import SwiftUI
     var starts = 0
     var stops = 0
     var manualFinishes = 0
+    var headphonesSettings: [Bool] = []
 
-    func start(onEvent: @escaping @MainActor (CaptureEvent) -> Void) async throws {
+    func start(useHeadphones: Bool, onEvent: @escaping @MainActor (CaptureEvent) -> Void) async throws {
         starts += 1
+        headphonesSettings.append(useHeadphones)
         handle = onEvent
     }
     func listen(tuning: Tuning, window: TimeInterval) { windows.append(window) }
@@ -48,16 +50,21 @@ import SwiftUI
 @MainActor private final class TestSpeaker: Speaking {
     var lines: [String] = []
     var replies: [VoiceReply] = []
+    var headphonesSettings: [Bool] = []
     var hold = false
     private var waiting: CheckedContinuation<Void, Never>?
 
-    func speak(_ text: String, rate: Float) async {
+    func speak(_ text: String, rate: Float, useHeadphones: Bool) async {
         lines.append(text)
+        headphonesSettings.append(useHeadphones)
         if hold { await withCheckedContinuation { waiting = $0 } }
     }
-    func speak(reply: VoiceReply, rate: Float) async {
+    func speakReply(_ text: String, rate: Float, useHeadphones: Bool) async {
+        await speak(reply: VoiceReply(status: "ok", speech: text), rate: rate, useHeadphones: useHeadphones)
+    }
+    func speak(reply: VoiceReply, rate: Float, useHeadphones: Bool) async {
         replies.append(reply)
-        await speak(reply.speech, rate: rate)
+        await speak(reply.speech, rate: rate, useHeadphones: useHeadphones)
     }
     func stop() {
         let continuation = waiting
@@ -523,6 +530,22 @@ final class SessionTests: XCTestCase {
         XCTAssertNotNil(h.speaker.replies.first?.audio_b64)
         h.controller.interrupt()
         XCTAssertEqual(h.controller.captureMode, .normal)
+    }
+
+    @MainActor func testHeadphonesPreferencePropagatesToAudioAndSpeaker() async throws {
+        let h = Harness()
+        h.tuning.useHeadphones = false
+        try h.response("end", speech: "Ответ только через часы.", listen: false)
+        await h.open()
+        try h.utterance()
+        await until { h.controller.state == .idle }
+        XCTAssertEqual(h.audio.headphonesSettings, [false])
+        XCTAssertEqual(h.speaker.headphonesSettings, [false])
+
+        await h.controller.testSpeech(tuning: h.tuning)
+        h.tuning.useHeadphones = true
+        await h.controller.testSpeech(tuning: h.tuning)
+        XCTAssertEqual(h.speaker.headphonesSettings, [false, false, true])
     }
 }
 

@@ -138,6 +138,7 @@ private struct SettingsPage: View {
     @ObservedObject var controller: SessionController
     @AppStorage("cueMode") private var mode = "tone"
     @AppStorage("processingSound") private var processingSound = true
+    @AppStorage(Tuning.useHeadphonesKey) private var useHeadphones = true
     @AppStorage(RussianVoices.defaultsKey) private var voice = RussianVoices.ruslan
     @AppStorage("autoStartOnLaunch") private var autoStart = true
     @AppStorage("extendedRuntime") private var extended = false
@@ -177,6 +178,11 @@ private struct SettingsPage: View {
                     showCueSheet = true
                 }
                 Toggle("Звук ожидания", isOn: $processingSound)
+                Toggle("Использовать наушники", isOn: $useHeadphones)
+                Text("Если подключены к часам — микрофон, фоновые звуки и ответы идут через них; при выключении — всегда через часы.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Сервер и связь (без VPN)").font(.footnote).foregroundStyle(.secondary)
                     if !Config.bundledLocalURL.isEmpty {
@@ -226,7 +232,7 @@ private struct SettingsPage: View {
                     Text("watchOS ограничивает продлённые сессии специальными категориями приложений.")
                         .font(.caption2).foregroundStyle(.secondary)
                 }
-                Text("Версия 1.4.3 (9) · Claude Code")
+                Text("Версия 1.4.4 (10) · Claude Code")
                     .font(.caption2).foregroundStyle(.secondary)
             }.padding(.bottom)
         }

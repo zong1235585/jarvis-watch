@@ -105,7 +105,7 @@ protocol ObservableObject: AnyObject {}
         stageTask = Task {
             guard isAt(.cue, id) else { return }
             do {
-                try await audio.start { [weak self] event in
+                try await audio.start(useHeadphones: tuning.useHeadphones) { [weak self] event in
                     guard let self, self.sessionID == id else {
                         if case .speechEnded(let file) = event { Self.remove(file) }
                         return
@@ -119,7 +119,7 @@ protocol ObservableObject: AnyObject {}
                 }
                 guard isAt(.cue, id) else { return }
                 if tuning.cueMode == .phrase || tuning.cueMode == .both {
-                    await speaker.speak("Слушаю", rate: Float(tuning.ttsRate))
+                    await speaker.speak("Слушаю", rate: Float(tuning.ttsRate), useHeadphones: tuning.useHeadphones)
                     guard isAt(.cue, id) else { return }
                     lastVoiceEnd = clock.now
                 }
@@ -154,7 +154,11 @@ protocol ObservableObject: AnyObject {}
     func testSpeech(tuning: Tuning) async {
         guard state == .idle, !testingSpeech else { return }
         testingSpeech = true
-        await speaker.speakReply("Привет! Я Джарвис. Я слушаю, о чём поговорим?", rate: Float(tuning.ttsRate))
+        await speaker.speakReply(
+            "Привет! Я Джарвис. Я слушаю, о чём поговорим?",
+            rate: Float(tuning.ttsRate),
+            useHeadphones: tuning.useHeadphones
+        )
         testingSpeech = false
     }
 
@@ -325,7 +329,7 @@ protocol ObservableObject: AnyObject {}
                 guard isAt(.speaking, id) else { return }
                 if !reply.speech.isEmpty {
                     mark("tts_started")
-                    await speaker.speak(reply: reply, rate: Float(tuning.ttsRate))
+                    await speaker.speak(reply: reply, rate: Float(tuning.ttsRate), useHeadphones: tuning.useHeadphones)
                     guard isAt(.speaking, id) else { return }
                     mark("tts_finished")
                     lastVoiceEnd = clock.now
@@ -467,7 +471,7 @@ protocol ObservableObject: AnyObject {}
         speech = spoken
         if !spoken.isEmpty {
             mark("tts_started")
-            await speaker.speakReply(spoken, rate: Float(tuning.ttsRate))
+            await speaker.speakReply(spoken, rate: Float(tuning.ttsRate), useHeadphones: tuning.useHeadphones)
             guard isAt(.speaking, id) else { return }
             mark("tts_finished")
             lastVoiceEnd = clock.now
@@ -489,7 +493,7 @@ protocol ObservableObject: AnyObject {}
         speech = spoken
         if !spoken.isEmpty {
             mark("tts_started")
-            await speaker.speakReply(spoken, rate: Float(tuning.ttsRate))
+            await speaker.speakReply(spoken, rate: Float(tuning.ttsRate), useHeadphones: tuning.useHeadphones)
             guard isAt(.speaking, id) else { return }
             mark("tts_finished")
             lastVoiceEnd = clock.now
@@ -508,7 +512,7 @@ protocol ObservableObject: AnyObject {}
         speech = text
         if !text.isEmpty {
             mark("tts_started")
-            await speaker.speakReply(text, rate: Float(tuning.ttsRate))
+            await speaker.speakReply(text, rate: Float(tuning.ttsRate), useHeadphones: tuning.useHeadphones)
             guard isAt(.speaking, id) else { return }
             mark("tts_finished")
             lastVoiceEnd = clock.now
@@ -548,7 +552,7 @@ protocol ObservableObject: AnyObject {}
             guard isAt(.error, id) else { return }
             if !message.isEmpty {
                 mark("tts_started")
-                await speaker.speak(message, rate: Float(tuning.ttsRate))
+                await speaker.speak(message, rate: Float(tuning.ttsRate), useHeadphones: tuning.useHeadphones)
                 guard isAt(.error, id) else { return }
                 mark("tts_finished")
             }

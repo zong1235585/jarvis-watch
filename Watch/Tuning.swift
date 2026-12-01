@@ -36,8 +36,11 @@ struct Tuning {
     var tail = 0.4
     var cueMode = CueMode.tone
     var processingSound = true
+    var useHeadphones = true
     var autoStartOnLaunch = true
     var extendedRuntime = false
+
+    static let useHeadphonesKey = "useHeadphones"
 
     struct Parameter: Identifiable {
         let key: String
@@ -83,6 +86,7 @@ struct Tuning {
         }
         cueMode = defaults.string(forKey: "cueMode").flatMap(CueMode.init(rawValue:)) ?? .tone
         processingSound = (defaults.object(forKey: "processingSound") as? Bool) ?? true
+        useHeadphones = (defaults.object(forKey: Self.useHeadphonesKey) as? Bool) ?? true
         autoStartOnLaunch = (defaults.object(forKey: "autoStartOnLaunch") as? Bool) ?? true
         extendedRuntime = (defaults.object(forKey: "extendedRuntime") as? Bool) ?? false
     }
