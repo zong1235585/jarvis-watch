@@ -214,6 +214,100 @@ final class VoiceAPITests: XCTestCase {
         XCTAssertTrue(seen.contains { $0.host == "192.168.0.103" && $0.path == "/health" })
         XCTAssertFalse(seen.contains { $0.host == "192.168.0.103" && $0.path == "/speech" })
     }
+
+    @MainActor func testVoiceAPIRetriesPublicTransientFailuresAndSkipsForeignCaptiveLAN() async throws {
+        let log = TransportRecorder()
+        let audioFile = FileManager.default.temporaryDirectory.appendingPathComponent("retry-\(UUID().uuidString).m4a")
+        try Data([0x01, 0x02, 0x03, 0x04]).write(to: audioFile)
+        defer { try? FileManager.default.removeItem(at: audioFile) }
+
+        let lock = NSLock()
+        var publicAttempts = 0
+        let endpoints = Config.mergedEndpoints(
+            bundledLocal: "http://192.168.0.103:8000",
+            bundledPublic: "https://swift-walrus-1983.a.tuna.free"
+        )
+        let api = VoiceAPI(
+            endpoints: { endpoints },
+            token: String(repeating: "b", count: 32),
+            transport: { request, _ in
+                let url = try XCTUnwrap(request.url)
+                log.record(url)
+                if url.host == "192.168.0.103" {
+                    // Simulate another device or captive router on external 192.168.0.x Wi-Fi.
+                    let html = Data("<html>captive</html>".utf8)
+                    let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1",
+                                               headerFields: ["Content-Type": "text/html"])!
+                    return (html, resp)
+                }
+                let attempt: Int = lock.withLock {
+                    publicAttempts += 1
+                    return publicAttempts
+                }
+                if url.path == "/voice", attempt == 1 {
+                    throw URLError(.networkConnectionLost)
+                }
+                if url.path == "/voice", attempt == 2 {
+                    let resp = HTTPURLResponse(url: url, statusCode: 502, httpVersion: "HTTP/1.1",
+                                               headerFields: ["Content-Type": "text/plain"])!
+                    return (Data("Bad Gateway".utf8), resp)
+                }
+                if url.path == "/voice" {
+                    let reply = Data(#"{"status":"end","transcript":"Привет","speech":"Работаю."}"#.utf8)
+                    let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1",
+                                               headerFields: ["Content-Type": "application/json"])!
+                    return (reply, resp)
+                }
+                if url.path == "/health" {
+                    let ok = Data(#"{"status":"ok","telegram":"connected"}"#.utf8)
+                    let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1",
+                                               headerFields: ["Content-Type": "application/json"])!
+                    return (ok, resp)
+                }
+                throw URLError(.badURL)
+            }
+        )
+
+        let reply = try await api.upload(file: audioFile, sessionID: UUID(), turn: 1)
+        XCTAssertEqual(reply.speech, "Работаю.")
+        XCTAssertEqual(publicAttempts, 3)
+
+        // Subsequent health check stays pinned to the working public endpoint without blocking on captive LAN.
+        let beforeHealthCount = log.urls.count
+        let status = try await api.health()
+        XCTAssertTrue(status.contains("Сервер на связи"))
+        let healthURLs = Array(log.urls.dropFirst(beforeHealthCount))
+        XCTAssertEqual(healthURLs.map(\.host), ["swift-walrus-1983.a.tuna.free"])
+    }
+
+    @MainActor func testWarmUpSelectsReachablePublicEndpointWhenLocalFails() async throws {
+        let log = TransportRecorder()
+        let endpoints = Config.mergedEndpoints(
+            bundledLocal: "http://192.168.0.103:8000",
+            bundledPublic: "https://swift-walrus-1983.a.tuna.free"
+        )
+        let api = VoiceAPI(
+            endpoints: { endpoints },
+            token: String(repeating: "c", count: 32),
+            transport: { request, _ in
+                let url = try XCTUnwrap(request.url)
+                log.record(url)
+                if url.host == "192.168.0.103" {
+                    throw URLError(.cannotConnectToHost)
+                }
+                let ok = Data(#"{"status":"ok","telegram":"connected"}"#.utf8)
+                let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1",
+                                           headerFields: ["Content-Type": "application/json"])!
+                return (ok, resp)
+            }
+        )
+
+        await api.warmUp()
+        let before = log.urls.count
+        _ = try await api.health()
+        let after = Array(log.urls.dropFirst(before))
+        XCTAssertEqual(after.map(\.host), ["swift-walrus-1983.a.tuna.free"])
+    }
 }
 
 private final class TransportRecorder: @unchecked Sendable {

@@ -66,17 +66,34 @@ final class AudioPrerollTests: XCTestCase {
         let retryable: [AVAudioSession.ErrorCode] = [
             .siriIsRecording,
             .cannotStartRecording,
+            .cannotStartPlaying,
             .cannotInterruptOthers,
             .resourceNotAvailable,
+            .mediaServicesFailed,
+            .sessionNotActive,
+            .expiredSession,
+            .incompatibleCategory,
+            .insufficientPriority,
         ]
         for code in retryable {
             let error = NSError(domain: NSOSStatusErrorDomain, code: Int(code.rawValue))
             XCTAssertTrue(AudioCapture.isTransientActivationError(error))
         }
+        XCTAssertTrue(AudioCapture.isTransientActivationError(NSError(domain: NSOSStatusErrorDomain, code: -10868)))
         XCTAssertFalse(AudioCapture.isTransientActivationError(
             NSError(domain: NSOSStatusErrorDomain, code: Int(AVAudioSession.ErrorCode.badParam.rawValue))
         ))
         XCTAssertFalse(AudioCapture.isTransientActivationError(URLError(.cannotConnectToHost)))
+    }
+
+    @MainActor func testAudioCaptureAndCuePlayerReattachCleanlyAcrossFreshEngines() {
+        let capture = AudioCapture()
+        let firstEngine = capture.engine
+        let secondEngine = AVAudioEngine()
+        capture.cuePlayer.reattach(to: secondEngine)
+        capture.cuePlayer.reattach(to: firstEngine)
+        capture.stop()
+        XCTAssertFalse(capture.isEngineRunning)
     }
 
     func testAudioSessionOptionsRespectHeadphonesPreference() {

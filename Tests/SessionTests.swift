@@ -33,6 +33,7 @@ import SwiftUI
     var handle: (@MainActor (CaptureEvent) -> Void)?
     var windows: [Double] = []
     var starts = 0
+    var readyChecks = 0
     var stops = 0
     var manualFinishes = 0
     var headphonesSettings: [Bool] = []
@@ -41,6 +42,10 @@ import SwiftUI
         starts += 1
         headphonesSettings.append(useHeadphones)
         handle = onEvent
+    }
+    func ensureReady(useHeadphones: Bool) async throws {
+        readyChecks += 1
+        headphonesSettings.append(useHeadphones)
     }
     func listen(tuning: Tuning, window: TimeInterval) { windows.append(window) }
     func finishRecording() { manualFinishes += 1 }
@@ -228,7 +233,7 @@ final class SessionTests: XCTestCase {
         h.api.pollOutcomes = [
             .success(VoiceReply(status: "pending", transcript: "Найди заметку", job_id: "job-1",
                                 progress: "Работаю с заметками Obsidian…")),
-            .failure(VoiceAPIError.connection),
+            .failure(VoiceAPIError.temporaryServer),
             .success(VoiceReply(status: "ok", transcript: "Найди заметку", speech: "Заметка найдена.",
                                 listen: true, timings: VoiceTimings(stt_ms: 100, llm_ms: 4200))),
         ]
@@ -277,6 +282,7 @@ final class SessionTests: XCTestCase {
         try h.response("ok", speech: "Второй ответ", listen: false)
         try h.utterance()
         await until { h.controller.state == .idle }
+        XCTAssertEqual(h.audio.readyChecks, 1)
         XCTAssertEqual(h.api.requests.map { $0.1 }, [1, 2])
         XCTAssertEqual(Set(h.api.requests.map { $0.0 }).count, 1)
         XCTAssertEqual(h.audio.stops, 1)

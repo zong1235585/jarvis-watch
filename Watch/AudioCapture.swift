@@ -16,18 +16,24 @@ private enum CaptureFailure: LocalizedError {
 
 @MainActor
 final class AudioCapture: AudioCapturing {
-    let engine: AVAudioEngine
+    private(set) var engine: AVAudioEngine
     let cuePlayer: CuePlayer
+
+    var isEngineRunning: Bool { engine.isRunning }
 
     init() {
         let engine = AVAudioEngine()
         self.engine = engine
-        cuePlayer = CuePlayer(engine: engine)
+        cuePlayer = CuePlayer(engine: engine, attachOnInit: false)
+        needsFreshEngine = true
     }
 
     private var sessionID: UUID?
     private var sessionActive = false
     private var tapInstalled = false
+    private var needsFreshEngine = true
+    private var isRebinding = false
+    private var useHeadphonesSetting = true
     private var observers: [NSObjectProtocol] = []
     private var inputTask: Task<Void, Never>?
     private var converter: AVAudioConverter?
@@ -62,41 +68,61 @@ final class AudioCapture: AudioCapturing {
         stop()
         let id = UUID()
         sessionID = id
+        useHeadphonesSetting = useHeadphones
 
         let permitted = await AVAudioApplication.requestRecordPermission()
         guard sessionID == id else { throw CancellationError() }
         do {
             try Task.checkCancellation()
             guard permitted else { throw CaptureFailure.permissionDenied }
-
-            // Retry briefly when Siri / Raise-to-Speak is finishing its audio session handoff.
-            let retryDelaysNs: [UInt64] = [150_000_000, 150_000_000, 200_000_000, 200_000_000, 250_000_000]
-            var attempt = 0
-            while true {
-                do {
-                    let stream = try activateAndStartEngine(useHeadphones: useHeadphones, onEvent: onEvent, id: id)
-                    inputTask = Task { [weak self] in
-                        for await batch in stream {
-                            guard let self, self.sessionID == id, !Task.isCancelled else { break }
-                            self.receive(batch)
-                        }
-                    }
-                    break
-                } catch {
-                    cleanAudioEngine()
-                    guard attempt < retryDelaysNs.count, Self.isTransientActivationError(error) else {
-                        throw error
-                    }
-                    let delay = retryDelaysNs[attempt]
-                    attempt += 1
-                    try await Task.sleep(nanoseconds: delay)
-                    guard sessionID == id else { throw CancellationError() }
-                    try Task.checkCancellation()
-                }
-            }
+            try await startEngineWithRetries(id: id, useHeadphones: useHeadphones, onEvent: onEvent)
         } catch {
             stop()
             throw error
+        }
+    }
+
+    func ensureReady(useHeadphones: Bool) async throws {
+        guard let id = sessionID, let handler = onEvent else { return }
+        useHeadphonesSetting = useHeadphones
+        if sessionActive, engine.isRunning, tapInstalled { return }
+        inputTask?.cancel()
+        inputTask = nil
+        cleanAudioEngine(deactivateSession: true)
+        try await startEngineWithRetries(id: id, useHeadphones: useHeadphones, onEvent: handler)
+    }
+
+    private func startEngineWithRetries(
+        id: UUID,
+        useHeadphones: Bool,
+        onEvent: @escaping @MainActor (CaptureEvent) -> Void
+    ) async throws {
+        // Retry across Siri handoffs and Bluetooth HFP negotiation while rebuilding a clean AVAudioEngine each attempt.
+        let retryDelaysNs: [UInt64] = [
+            150_000_000, 200_000_000, 250_000_000, 300_000_000, 350_000_000, 450_000_000, 500_000_000
+        ]
+        var attempt = 0
+        while true {
+            do {
+                let stream = try activateAndStartEngine(useHeadphones: useHeadphones, onEvent: onEvent, id: id)
+                inputTask = Task { [weak self] in
+                    for await batch in stream {
+                        guard let self, self.sessionID == id, !Task.isCancelled else { break }
+                        self.receive(batch)
+                    }
+                }
+                break
+            } catch {
+                cleanAudioEngine(deactivateSession: true)
+                guard attempt < retryDelaysNs.count, Self.isTransientActivationError(error) else {
+                    throw error
+                }
+                let delay = retryDelaysNs[attempt]
+                attempt += 1
+                try await Task.sleep(nanoseconds: delay)
+                guard sessionID == id else { throw CancellationError() }
+                try Task.checkCancellation()
+            }
         }
     }
 
@@ -109,6 +135,14 @@ final class AudioCapture: AudioCapturing {
         try Self.configureAudioSession(session, useHeadphones: useHeadphones)
         sessionActive = true
 
+        // Always create and attach AVAudioEngine AFTER AVAudioSession activates on the live route.
+        if needsFreshEngine {
+            let fresh = AVAudioEngine()
+            engine = fresh
+            cuePlayer.reattach(to: fresh)
+            needsFreshEngine = false
+        }
+
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
         guard input.inputFormat(forBus: 0).channelCount > 0,
@@ -116,6 +150,7 @@ final class AudioCapture: AudioCapturing {
               format.commonFormat == .pcmFormatFloat32 else {
             throw CaptureFailure.unavailable
         }
+        converter = nil
         if format.sampleRate != MonoM4AWriter.sampleRate {
             guard let monoInput = AVAudioFormat(standardFormatWithSampleRate: format.sampleRate, channels: 1),
                   let monoOutput = AVAudioFormat(standardFormatWithSampleRate: MonoM4AWriter.sampleRate, channels: 1),
@@ -128,7 +163,7 @@ final class AudioCapture: AudioCapturing {
 
         self.onEvent = onEvent
 
-        let (stream, continuation) = AsyncStream.makeStream(of: CapturedSamples.self, bufferingPolicy: .bufferingNewest(8))
+        let (stream, continuation) = AsyncStream.makeStream(of: CapturedSamples.self, bufferingPolicy: .bufferingNewest(64))
         input.installTap(onBus: 0, bufferSize: 1_024, format: format, block: Self.makeTap(continuation))
         tapInstalled = true
         engine.prepare()
@@ -146,17 +181,41 @@ final class AudioCapture: AudioCapturing {
         let transientCodes: Set<Int> = [
             Int(AVAudioSession.ErrorCode.siriIsRecording.rawValue),
             Int(AVAudioSession.ErrorCode.cannotStartRecording.rawValue),
+            Int(AVAudioSession.ErrorCode.cannotStartPlaying.rawValue),
             Int(AVAudioSession.ErrorCode.cannotInterruptOthers.rawValue),
             Int(AVAudioSession.ErrorCode.resourceNotAvailable.rawValue),
+            Int(AVAudioSession.ErrorCode.mediaServicesFailed.rawValue),
+            Int(AVAudioSession.ErrorCode.sessionNotActive.rawValue),
+            Int(AVAudioSession.ErrorCode.expiredSession.rawValue),
+            Int(AVAudioSession.ErrorCode.incompatibleCategory.rawValue),
+            Int(AVAudioSession.ErrorCode.insufficientPriority.rawValue),
+            -10868,
+            -10875,
+            -10851,
         ]
         return transientCodes.contains(nsError.code)
     }
 
     func listen(tuning: Tuning, window: TimeInterval) {
-        if sessionActive, !engine.isRunning {
+        useHeadphonesSetting = tuning.useHeadphones
+        if sessionActive, !engine.isRunning, tapInstalled {
             try? engine.start()
         }
-        guard sessionActive, engine.isRunning else {
+        if (!sessionActive || !engine.isRunning || !tapInstalled),
+           let id = sessionID, let handler = onEvent {
+            inputTask?.cancel()
+            inputTask = nil
+            cleanAudioEngine(deactivateSession: true)
+            if let stream = try? activateAndStartEngine(useHeadphones: tuning.useHeadphones, onEvent: handler, id: id) {
+                inputTask = Task { [weak self] in
+                    for await batch in stream {
+                        guard let self, self.sessionID == id, !Task.isCancelled else { break }
+                        self.receive(batch)
+                    }
+                }
+            }
+        }
+        guard sessionActive, engine.isRunning, tapInstalled else {
             onEvent?(.failed)
             return
         }
@@ -206,19 +265,24 @@ final class AudioCapture: AudioCapturing {
         pendingFrame.removeAll(keepingCapacity: true)
     }
 
-    private func cleanAudioEngine() {
+    private func cleanAudioEngine(deactivateSession: Bool = true) {
         onEvent = nil
+        cuePlayer.stopImmediately()
         for observer in observers {
             NotificationCenter.default.removeObserver(observer)
         }
         observers.removeAll()
         if tapInstalled {
             engine.inputNode.removeTap(onBus: 0)
-            engine.stop()
             tapInstalled = false
         }
+        if engine.isRunning {
+            engine.stop()
+        }
+        engine.reset()
+        needsFreshEngine = true
         converter = nil
-        if sessionActive {
+        if deactivateSession, sessionActive {
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
             sessionActive = false
         }
@@ -269,13 +333,11 @@ final class AudioCapture: AudioCapturing {
         guard let started = listeningSince, batch.hostTime >= started, !batch.samples.isEmpty else { return }
         if let time = batch.sampleTime {
             if let expectedSampleTime, expectedSampleTime != time {
-                if writer != nil {
-                    fail(.failed)
-                    return
+                // Resync clock discontinuities cleanly (BT HFP jitter / buffer skip) without aborting active speech.
+                if writer == nil && (time < expectedSampleTime || time - expectedSampleTime > 12_000) {
+                    preRoll.clear()
+                    pendingFrame.removeAll(keepingCapacity: true)
                 }
-                // Before speech begins, reset pre-roll buffer rather than aborting on wake-up jitter.
-                preRoll.clear()
-                pendingFrame.removeAll(keepingCapacity: true)
             }
             expectedSampleTime = time + AVAudioFramePosition(batch.samples.count)
         }
@@ -365,6 +427,36 @@ final class AudioCapture: AudioCapturing {
         }
     }
 
+    private func rebindCaptureIfIdle(id: UUID) {
+        guard sessionID == id, !isRebinding, writer == nil, let handler = onEvent else { return }
+        isRebinding = true
+        defer { isRebinding = false }
+        let wasListening = listeningSince != nil
+        let savedDetector = detector
+        let savedPreRoll = preRoll
+        inputTask?.cancel()
+        inputTask = nil
+        cleanAudioEngine(deactivateSession: false)
+        do {
+            let stream = try activateAndStartEngine(useHeadphones: useHeadphonesSetting, onEvent: handler, id: id)
+            inputTask = Task { [weak self] in
+                for await batch in stream {
+                    guard let self, self.sessionID == id, !Task.isCancelled else { break }
+                    self.receive(batch)
+                }
+            }
+            detector = savedDetector
+            preRoll = savedPreRoll
+            pendingFrame.removeAll(keepingCapacity: true)
+            expectedSampleTime = nil
+            if wasListening {
+                listeningSince = mach_absolute_time()
+            }
+        } catch {
+            fail(.interrupted)
+        }
+    }
+
     private func observeInterruptions(session: AVAudioSession, id: UUID) {
         let center = NotificationCenter.default
         let initialRoute = AudioRoute(session.currentRoute)
@@ -376,12 +468,26 @@ final class AudioCapture: AudioCapturing {
                     if self?.sessionID == id { self?.fail(.interrupted) }
                 }
             },
+            center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: nil) { [weak self] _ in
+                Task { @MainActor in
+                    guard let self, self.sessionID == id else { return }
+                    self.needsFreshEngine = true
+                    self.fail(.interrupted)
+                }
+            },
             center.addObserver(forName: AVAudioSession.routeChangeNotification, object: session, queue: nil) { [weak self] note in
                 let reason = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? NSNumber)?.uintValue
                 Task { @MainActor in
                     guard let self, self.sessionID == id else { return }
+                    if reason == AVAudioSession.RouteChangeReason.noSuitableRouteForCategory.rawValue {
+                        self.fail(.interrupted)
+                        return
+                    }
                     let route = AudioRoute(AVAudioSession.sharedInstance().currentRoute)
-                    if route != initialRoute || reason == AVAudioSession.RouteChangeReason.noSuitableRouteForCategory.rawValue {
+                    guard route != initialRoute else { return }
+                    if self.writer == nil {
+                        self.rebindCaptureIfIdle(id: id)
+                    } else if reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue {
                         self.fail(.interrupted)
                     }
                 }
@@ -389,7 +495,11 @@ final class AudioCapture: AudioCapturing {
             center.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { [weak self] _ in
                 Task { @MainActor in
                     guard let self, self.sessionID == id, !self.engine.isRunning else { return }
-                    self.fail(.interrupted)
+                    if self.writer == nil {
+                        self.rebindCaptureIfIdle(id: id)
+                    } else {
+                        self.fail(.interrupted)
+                    }
                 }
             }
         ]

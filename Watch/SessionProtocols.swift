@@ -17,6 +17,7 @@ enum VoiceCaptureMode: String, Sendable {
 
 @MainActor protocol AudioCapturing: AnyObject {
     func start(useHeadphones: Bool, onEvent: @escaping @MainActor (CaptureEvent) -> Void) async throws
+    func ensureReady(useHeadphones: Bool) async throws
     func listen(tuning: Tuning, window: TimeInterval)
     func finishRecording()
     func stop()
@@ -26,6 +27,7 @@ extension AudioCapturing {
     func start(onEvent: @escaping @MainActor (CaptureEvent) -> Void) async throws {
         try await start(useHeadphones: true, onEvent: onEvent)
     }
+    func ensureReady(useHeadphones: Bool) async throws {}
 }
 
 @MainActor protocol CuePlaying: AnyObject {
@@ -61,6 +63,7 @@ extension Speaking {
 }
 
 @MainActor protocol VoiceAPIClient {
+    func warmUp() async
     func upload(file: URL, sessionID: UUID, turn: Int) async throws -> VoiceReply
     func upload(file: URL, sessionID: UUID, turn: Int, mode: VoiceCaptureMode, ttsRate: Float) async throws -> VoiceReply
     func pollJob(id: String) async throws -> VoiceReply
@@ -71,6 +74,7 @@ extension Speaking {
 }
 
 extension VoiceAPIClient {
+    func warmUp() async {}
     func upload(file: URL, sessionID: UUID, turn: Int, mode: VoiceCaptureMode, ttsRate: Float) async throws -> VoiceReply {
         try await upload(file: file, sessionID: sessionID, turn: turn)
     }

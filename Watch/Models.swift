@@ -91,13 +91,13 @@ struct HealthReply: Decodable {
 }
 
 enum VoiceAPIError: LocalizedError {
-    case notConfigured, unauthorized, timeout, connection, invalidResponse, server
+    case notConfigured, unauthorized, timeout, connection, temporaryServer, invalidResponse, server
     var errorDescription: String? {
         switch self {
         case .notConfigured: return "Проверь настройки сервера"
         case .unauthorized: return "Неверный токен"
         case .timeout: return "Сервер не ответил"
-        case .connection: return "Нет связи с сервером"
+        case .connection, .temporaryServer: return "Нет связи с сервером"
         case .invalidResponse, .server: return "Что-то пошло не так"
         }
     }

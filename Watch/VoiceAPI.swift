@@ -2,6 +2,9 @@ import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
+#if canImport(Network)
+import Network
+#endif
 
 struct WatchMetric: Encodable {
     let value: Double
@@ -193,10 +196,16 @@ final class VoiceAPI: VoiceAPIClient {
     private let token: String
     private let session: URLSession
     private let transport: Transport
+    private let usesCustomTransport: Bool
     private let context: @MainActor () -> WatchVoiceContext?
     private var preferredURL: URL?
     private var preferredURLExpiresAt: Date = .distantPast
     private var localReachabilityCache: [URL: (reachable: Bool, expiresAt: Date)] = [:]
+    private var isCellularOnly = false
+    private var lastPathSignature = ""
+    #if canImport(Network)
+    private var pathWatcher: NetworkPathWatcher?
+    #endif
 
     convenience init(baseURL: String, token: String, context: @escaping @MainActor () -> WatchVoiceContext? = { nil }) {
         let trimmed = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -211,6 +220,7 @@ final class VoiceAPI: VoiceAPIClient {
         self.endpointsProvider = endpoints
         self.context = context
         self.token = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.usesCustomTransport = transport != nil
 
         let activeSession: URLSession
         if let session {
@@ -219,6 +229,9 @@ final class VoiceAPI: VoiceAPIClient {
             let configuration = URLSessionConfiguration.ephemeral
             #if canImport(Darwin)
             configuration.waitsForConnectivity = false
+            configuration.allowsCellularAccess = true
+            configuration.allowsExpensiveNetworkAccess = true
+            configuration.allowsConstrainedNetworkAccess = true
             #endif
             configuration.timeoutIntervalForRequest = 45
             configuration.timeoutIntervalForResource = 240
@@ -239,6 +252,44 @@ final class VoiceAPI: VoiceAPIClient {
             }
             return try await activeSession.data(for: request)
         }
+        #if canImport(Network)
+        if transport == nil {
+            self.pathWatcher = NetworkPathWatcher { [weak self] signature, cellularOnly in
+                Task { @MainActor [weak self] in
+                    self?.handleNetworkPathChange(signature: signature, cellularOnly: cellularOnly)
+                }
+            }
+        }
+        #endif
+    }
+
+    private func handleNetworkPathChange(signature: String, cellularOnly: Bool) {
+        isCellularOnly = cellularOnly
+        guard !lastPathSignature.isEmpty else {
+            lastPathSignature = signature
+            return
+        }
+        guard signature != lastPathSignature else { return }
+        lastPathSignature = signature
+        localReachabilityCache.removeAll()
+        preferredURL = nil
+        preferredURLExpiresAt = .distantPast
+        #if canImport(Darwin)
+        if !usesCustomTransport {
+            session.reset {}
+        }
+        #endif
+    }
+
+    private func resetTransport() async {
+        #if canImport(Darwin)
+        guard !usesCustomTransport else { return }
+        await withCheckedContinuation { continuation in
+            session.reset {
+                continuation.resume()
+            }
+        }
+        #endif
     }
 
     nonisolated static func validatedServerURL(_ raw: String) -> URL? {
@@ -274,30 +325,111 @@ final class VoiceAPI: VoiceAPIClient {
         return list
     }
 
+    private func probeHealth(_ baseURL: URL, timeout: TimeInterval) async -> Bool {
+        var probe = URLRequest(url: baseURL.appendingPathComponent("health"))
+        probe.httpMethod = "GET"
+        probe.timeoutInterval = timeout
+        probe.setValue("1", forHTTPHeaderField: "ngrok-skip-browser-warning")
+        do {
+            let (data, response) = try await transport(probe, nil)
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { return false }
+            let reply = try JSONDecoder().decode(HealthReply.self, from: data)
+            return reply.status == "ok" && ["connected", "disconnected"].contains(reply.telegram)
+        } catch {
+            return false
+        }
+    }
+
     private func probeLocalIfNeeded(_ baseURL: URL, hasFallback: Bool) async -> Bool {
         guard hasFallback, let host = baseURL.host?.lowercased(), Self.isLocalNetworkHost(host) else {
             return true
+        }
+        if isCellularOnly {
+            return false
         }
         let now = Date()
         if let cached = localReachabilityCache[baseURL], cached.expiresAt > now {
             return cached.reachable
         }
-        var probe = URLRequest(url: baseURL.appendingPathComponent("health"))
-        probe.httpMethod = "GET"
-        probe.timeoutInterval = 1.8
-        do {
-            let (_, response) = try await transport(probe, nil)
-            let ok = (response as? HTTPURLResponse)?.statusCode == 200
-            localReachabilityCache[baseURL] = (ok, Date().addingTimeInterval(ok ? 15 : 5))
-            return ok
-        } catch {
-            localReachabilityCache[baseURL] = (false, Date().addingTimeInterval(5))
-            return false
+        let ok = await probeHealth(baseURL, timeout: 0.9)
+        localReachabilityCache[baseURL] = (ok, Date().addingTimeInterval(ok ? 15 : 25))
+        return ok
+    }
+
+    func warmUp() async {
+        guard let list = try? orderedEndpoints(), !list.isEmpty else { return }
+        if let preferredURL, preferredURLExpiresAt > Date(), list.contains(preferredURL) {
+            return
         }
+        let transportFn = self.transport
+        let cellularOnly = self.isCellularOnly
+        var bestIndex: Int?
+        var bestURL: URL?
+
+        await withTaskGroup(of: (Int, URL, Bool).self) { group in
+            for (index, baseURL) in list.enumerated() {
+                let host = baseURL.host?.lowercased() ?? ""
+                let isLocal = Self.isLocalNetworkHost(host)
+                if isLocal && cellularOnly { continue }
+                group.addTask {
+                    if !isLocal && list.count > 1 {
+                        try? await Task.sleep(nanoseconds: 200_000_000)
+                        if Task.isCancelled { return (index, baseURL, false) }
+                    }
+                    var req = URLRequest(url: baseURL.appendingPathComponent("health"))
+                    req.httpMethod = "GET"
+                    req.timeoutInterval = isLocal ? 0.9 : 6.0
+                    req.setValue("1", forHTTPHeaderField: "ngrok-skip-browser-warning")
+                    do {
+                        let (data, response) = try await transportFn(req, nil)
+                        guard (response as? HTTPURLResponse)?.statusCode == 200,
+                              let reply = try? JSONDecoder().decode(HealthReply.self, from: data),
+                              reply.status == "ok",
+                              ["connected", "disconnected"].contains(reply.telegram) else {
+                            return (index, baseURL, false)
+                        }
+                        return (index, baseURL, true)
+                    } catch {
+                        return (index, baseURL, false)
+                    }
+                }
+            }
+            for await (index, url, ok) in group {
+                let host = url.host?.lowercased() ?? ""
+                let isLocal = Self.isLocalNetworkHost(host)
+                if isLocal {
+                    localReachabilityCache[url] = (ok, Date().addingTimeInterval(ok ? 15 : 25))
+                }
+                if ok, (bestIndex == nil || index < bestIndex!) {
+                    bestIndex = index
+                    bestURL = url
+                    if index == 0 {
+                        group.cancelAll()
+                        break
+                    }
+                }
+            }
+        }
+        if let bestURL {
+            let isLocal = bestURL.host.map { Self.isLocalNetworkHost($0.lowercased()) } ?? false
+            preferredURL = bestURL
+            preferredURLExpiresAt = Date().addingTimeInterval(isLocal ? 30 : 180)
+        }
+    }
+
+    private func isRetryable(_ error: Error) -> Bool {
+        if let apiError = error as? VoiceAPIError {
+            switch apiError {
+            case .connection, .timeout, .temporaryServer: return true
+            case .notConfigured, .unauthorized, .invalidResponse, .server: return false
+            }
+        }
+        return !(error is CancellationError)
     }
 
     private func withFallback<Value>(
         probeLocalFirst: Bool = false,
+        publicRetryDelaysNs: [UInt64] = [],
         _ operation: @MainActor (URL) async throws -> Value
     ) async throws -> Value {
         let candidates = try orderedEndpoints()
@@ -305,6 +437,8 @@ final class VoiceAPI: VoiceAPIClient {
         for (index, baseURL) in candidates.enumerated() {
             try Task.checkCancellation()
             let hasMore = index < candidates.count - 1
+            let host = baseURL.host?.lowercased() ?? ""
+            let isLocal = Self.isLocalNetworkHost(host)
             if probeLocalFirst, !(await probeLocalIfNeeded(baseURL, hasFallback: hasMore)) {
                 lastError = VoiceAPIError.connection
                 if preferredURL == baseURL {
@@ -313,36 +447,45 @@ final class VoiceAPI: VoiceAPIClient {
                 }
                 continue
             }
-            do {
-                let value = try await operation(baseURL)
-                preferredURL = baseURL
-                preferredURLExpiresAt = Date().addingTimeInterval(30)
-                if let host = baseURL.host?.lowercased(), Self.isLocalNetworkHost(host) {
-                    localReachabilityCache[baseURL] = (true, Date().addingTimeInterval(15))
+            let retryDelays = isLocal ? [] : publicRetryDelaysNs
+            var attempt = 0
+            while true {
+                try Task.checkCancellation()
+                do {
+                    let value = try await operation(baseURL)
+                    preferredURL = baseURL
+                    preferredURLExpiresAt = Date().addingTimeInterval(isLocal ? 30 : 180)
+                    if isLocal {
+                        localReachabilityCache[baseURL] = (true, Date().addingTimeInterval(15))
+                    }
+                    return value
+                } catch {
+                    if error is CancellationError { throw error }
+                    if isLocal {
+                        localReachabilityCache[baseURL] = (false, Date().addingTimeInterval(hasMore ? 25 : 5))
+                    }
+                    if preferredURL == baseURL {
+                        preferredURL = nil
+                        preferredURLExpiresAt = .distantPast
+                    }
+                    if let apiError = error as? VoiceAPIError, !isRetryable(apiError) {
+                        // Ignore captive/unrelated services on a local IP when a public HTTPS fallback exists.
+                        if isLocal && hasMore {
+                            lastError = apiError
+                            break
+                        }
+                        throw apiError
+                    }
+                    lastError = error
+                    if attempt < retryDelays.count, isRetryable(error) {
+                        let delay = retryDelays[attempt]
+                        attempt += 1
+                        await resetTransport()
+                        try await Task.sleep(nanoseconds: delay)
+                        continue
+                    }
+                    break
                 }
-                return value
-            } catch let error as VoiceAPIError {
-                lastError = error
-                if let host = baseURL.host?.lowercased(), Self.isLocalNetworkHost(host) {
-                    localReachabilityCache[baseURL] = (false, Date().addingTimeInterval(5))
-                }
-                if preferredURL == baseURL {
-                    preferredURL = nil
-                    preferredURLExpiresAt = .distantPast
-                }
-                if case .unauthorized = error { throw error }
-                if case .notConfigured = error { throw error }
-                if case .invalidResponse = error { throw error }
-            } catch {
-                if error is CancellationError { throw error }
-                if let host = baseURL.host?.lowercased(), Self.isLocalNetworkHost(host) {
-                    localReachabilityCache[baseURL] = (false, Date().addingTimeInterval(5))
-                }
-                if preferredURL == baseURL {
-                    preferredURL = nil
-                    preferredURLExpiresAt = .distantPast
-                }
-                lastError = error
             }
         }
         throw lastError
@@ -359,11 +502,12 @@ final class VoiceAPI: VoiceAPIClient {
         try Task.checkCancellation()
         let audio = try Data(contentsOf: file)
         let multipart = VoiceMultipart(audio: audio, sessionID: sessionID, turn: turn, context: context())
-        return try await withFallback(probeLocalFirst: true) { baseURL in
+        let retryDelays: [UInt64] = [400_000_000, 900_000_000, 1_800_000_000]
+        return try await withFallback(probeLocalFirst: true, publicRetryDelaysNs: retryDelays) { baseURL in
             var request = URLRequest(url: baseURL.appendingPathComponent("voice"))
             request.httpMethod = "POST"
             let host = baseURL.host?.lowercased() ?? ""
-            request.timeoutInterval = Self.isLocalNetworkHost(host) ? 8 : 45
+            request.timeoutInterval = Self.isLocalNetworkHost(host) ? 10 : 45
             request.setValue("Bearer \(self.token)", forHTTPHeaderField: "Authorization")
             request.setValue("1", forHTTPHeaderField: "ngrok-skip-browser-warning")
             request.setValue("1", forHTTPHeaderField: "X-Async-Jobs")
@@ -390,7 +534,7 @@ final class VoiceAPI: VoiceAPIClient {
 
     func pollJob(id: String, afterSeq: Int, waitSeconds: Double) async throws -> VoiceReply {
         guard !token.isEmpty else { throw VoiceAPIError.notConfigured }
-        return try await withFallback(probeLocalFirst: true) { baseURL in
+        return try await withFallback(probeLocalFirst: true, publicRetryDelaysNs: [350_000_000]) { baseURL in
             let url: URL
             if waitSeconds > 0,
                var comps = URLComponents(url: baseURL.appendingPathComponent("voice/jobs/\(id)"), resolvingAgainstBaseURL: false) {
@@ -418,7 +562,7 @@ final class VoiceAPI: VoiceAPIClient {
 
     func cancelJob(id: String) async {
         guard !token.isEmpty else { return }
-        _ = try? await withFallback(probeLocalFirst: true) { baseURL in
+        _ = try? await withFallback(probeLocalFirst: true, publicRetryDelaysNs: [300_000_000]) { baseURL in
             var request = URLRequest(url: baseURL.appendingPathComponent("voice/jobs/\(id)"))
             request.httpMethod = "DELETE"
             request.timeoutInterval = 5
@@ -436,7 +580,7 @@ final class VoiceAPI: VoiceAPIClient {
         guard !token.isEmpty, !token.contains("\r"), !token.contains("\n"),
               text.unicodeScalars.count <= 480 else { throw VoiceAPIError.notConfigured }
         let bodyData = try JSONSerialization.data(withJSONObject: ["text": text, "rate": rate])
-        return try await withFallback(probeLocalFirst: true) { baseURL in
+        return try await withFallback(probeLocalFirst: true, publicRetryDelaysNs: [350_000_000, 800_000_000]) { baseURL in
             var request = URLRequest(url: baseURL.appendingPathComponent("speech"))
             request.httpMethod = "POST"
             request.timeoutInterval = 18
@@ -449,8 +593,11 @@ final class VoiceAPI: VoiceAPIClient {
                 guard let http = response as? HTTPURLResponse else {
                     throw VoiceAPIError.invalidResponse
                 }
-                guard http.statusCode == 200 else {
-                    throw http.statusCode == 401 ? VoiceAPIError.unauthorized : VoiceAPIError.server
+                switch http.statusCode {
+                case 200: break
+                case 401: throw VoiceAPIError.unauthorized
+                case 429, 502, 503, 504: throw VoiceAPIError.temporaryServer
+                default: throw VoiceAPIError.server
                 }
                 guard let mime = http.mimeType?.lowercased(), ["audio/mp4", "audio/m4a"].contains(mime),
                       !audio.isEmpty, audio.count <= 900_000 else {
@@ -464,11 +611,11 @@ final class VoiceAPI: VoiceAPIClient {
     }
 
     func health() async throws -> String {
-        try await withFallback { baseURL in
+        try await withFallback(probeLocalFirst: true, publicRetryDelaysNs: [400_000_000, 900_000_000]) { baseURL in
             var request = URLRequest(url: baseURL.appendingPathComponent("health"))
             request.httpMethod = "GET"
             let host = baseURL.host?.lowercased() ?? ""
-            request.timeoutInterval = Self.isLocalNetworkHost(host) ? 3 : 8
+            request.timeoutInterval = Self.isLocalNetworkHost(host) ? 2.5 : 8
             request.setValue("1", forHTTPHeaderField: "ngrok-skip-browser-warning")
             do {
                 let (data, response) = try await self.transport(request, nil)
@@ -491,6 +638,7 @@ final class VoiceAPI: VoiceAPIClient {
         switch response.statusCode {
         case 200: break
         case 401: throw VoiceAPIError.unauthorized
+        case 429, 502, 503, 504: throw VoiceAPIError.temporaryServer
         default: throw VoiceAPIError.server
         }
         do {
@@ -522,6 +670,30 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate {
         completionHandler(nil)
     }
 }
+
+#if canImport(Network)
+private final class NetworkPathWatcher: @unchecked Sendable {
+    private let monitor = NWPathMonitor()
+    private let queue = DispatchQueue(label: "jarvis.watch.network.path")
+
+    init(onChange: @escaping @Sendable (String, Bool) -> Void) {
+        monitor.pathUpdateHandler = { path in
+            let wifi = path.usesInterfaceType(.wifi)
+            let cellular = path.usesInterfaceType(.cellular)
+            let other = path.usesInterfaceType(.other)
+            let interfaces = path.availableInterfaces.map(\.name).sorted().joined(separator: ",")
+            let signature = "\(path.status == .satisfied)-\(wifi)-\(cellular)-\(other)-\(interfaces)"
+            let cellularOnly = path.status == .satisfied && cellular && !wifi && !other
+            onChange(signature, cellularOnly)
+        }
+        monitor.start(queue: queue)
+    }
+
+    deinit {
+        monitor.cancel()
+    }
+}
+#endif
 
 struct MockVoiceAPI: VoiceAPIClient {
     init() {}

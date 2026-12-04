@@ -232,7 +232,7 @@ private struct SettingsPage: View {
                     Text("watchOS ограничивает продлённые сессии специальными категориями приложений.")
                         .font(.caption2).foregroundStyle(.secondary)
                 }
-                Text("Версия 1.4.4 (10) · Claude Code")
+                Text("Версия 1.4.5 (11) · Claude Code")
                     .font(.caption2).foregroundStyle(.secondary)
             }.padding(.bottom)
         }

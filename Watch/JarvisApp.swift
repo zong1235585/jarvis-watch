@@ -11,7 +11,7 @@ struct JarvisApp: App {
         let api = Config.api
         let session = SessionController(
             audio: audio,
-            speaker: Speaker(engine: audio.engine, api: api),
+            speaker: Speaker(api: api) { audio.isEngineRunning },
             cues: audio.cuePlayer,
             api: api,
             onSessionActive: { active in

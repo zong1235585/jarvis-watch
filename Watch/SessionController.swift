@@ -40,6 +40,7 @@ protocol ObservableObject: AnyObject {}
     private var pendingCall: PendingCallState?
     private var callRetries = 0
     private var activeJobID: String?
+    private var warmUpTask: Task<Void, Never>?
 
     init(audio: any AudioCapturing, speaker: any Speaking, cues: any CuePlaying,
          api: any VoiceAPIClient, clock: any SessionClock = SystemSessionClock(),
@@ -102,6 +103,9 @@ protocol ObservableObject: AnyObject {}
             self.mark("session_limit")
             self.reset()
         }
+        let warmClient = api
+        warmUpTask?.cancel()
+        warmUpTask = Task { await warmClient.warmUp() }
         stageTask = Task {
             guard isAt(.cue, id) else { return }
             do {
@@ -283,11 +287,12 @@ protocol ObservableObject: AnyObject {}
                     throw CancellationError()
                 }
                 switch error {
-                case .connection, .timeout:
+                case .connection, .timeout, .temporaryServer:
                     transientErrors += 1
-                    if transientErrors >= 8 { throw error }
+                    if transientErrors >= 12 { throw error }
                     progressMessage = "Восстанавливаю связь…"
-                    try await clock.sleep(until: clock.now + 0.5)
+                    let backoff = min(1.5, 0.5 + Double(transientErrors - 1) * 0.25)
+                    try await clock.sleep(until: clock.now + backoff)
                 default:
                     throw error
                 }
@@ -340,6 +345,14 @@ protocol ObservableObject: AnyObject {}
                 }
                 guard isAt(.speaking, id) else { return }
                 if reply.status == "ok", reply.listen {
+                    do {
+                        try await audio.ensureReady(useHeadphones: tuning.useHeadphones)
+                    } catch {
+                        guard isAt(.speaking, id) else { return }
+                        fail((error as? LocalizedError)?.errorDescription ?? "Не удалось записать звук")
+                        return
+                    }
+                    guard isAt(.speaking, id) else { return }
                     turn += 1
                     openWindow()
                 } else {
@@ -503,6 +516,14 @@ protocol ObservableObject: AnyObject {}
             catch { return }
         }
         guard isAt(.speaking, id) else { return }
+        do {
+            try await audio.ensureReady(useHeadphones: tuning.useHeadphones)
+        } catch {
+            guard isAt(.speaking, id) else { return }
+            fail((error as? LocalizedError)?.errorDescription ?? "Не удалось записать звук")
+            return
+        }
+        guard isAt(.speaking, id) else { return }
         turn += 1
         openWindow()
     }
@@ -615,6 +636,8 @@ protocol ObservableObject: AnyObject {}
 
     private func reset() {
         sessionID = nil
+        warmUpTask?.cancel()
+        warmUpTask = nil
         sessionLimit?.cancel()
         sessionLimit = nil
         cancelStage()

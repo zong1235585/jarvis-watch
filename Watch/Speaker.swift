@@ -3,7 +3,7 @@ import Foundation
 
 @MainActor
 final class Speaker: NSObject, Speaking, AVSpeechSynthesizerDelegate {
-    private let engine: AVAudioEngine?
+    private let isEngineRunning: @MainActor () -> Bool
     private let api: any VoiceAPIClient
     private let synthesizer = AVSpeechSynthesizer()
     private var current: (utterance: AVSpeechUtterance, continuation: CheckedContinuation<Void, Never>)?
@@ -11,9 +11,13 @@ final class Speaker: NSObject, Speaking, AVSpeechSynthesizerDelegate {
     private var replyPlayer: AVAudioPlayer?
     private var nextReplyPlayer: AVAudioPlayer?
 
-    init(engine: AVAudioEngine, api: any VoiceAPIClient) {
-        self.engine = engine
+    convenience init(engine: AVAudioEngine, api: any VoiceAPIClient) {
+        self.init(api: api) { engine.isRunning }
+    }
+
+    init(api: any VoiceAPIClient, isEngineRunning: @escaping @MainActor () -> Bool = { false }) {
         self.api = api
+        self.isEngineRunning = isEngineRunning
         super.init()
         synthesizer.delegate = self
     }
@@ -43,12 +47,12 @@ final class Speaker: NSObject, Speaking, AVSpeechSynthesizerDelegate {
         useHeadphones: Bool,
         _ operation: () async -> T
     ) async -> T {
-        let managedStandalone = !(engine?.isRunning ?? false)
+        let managedStandalone = !isEngineRunning()
         if managedStandalone {
             try? AudioCapture.configureAudioSession(useHeadphones: useHeadphones)
         }
         defer {
-            if managedStandalone, !(engine?.isRunning ?? false) {
+            if managedStandalone, !isEngineRunning() {
                 try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
             }
         }

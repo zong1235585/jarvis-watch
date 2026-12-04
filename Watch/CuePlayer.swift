@@ -4,23 +4,43 @@ import WatchKit
 
 @MainActor
 final class CuePlayer: CuePlaying {
-    private let engine: AVAudioEngine
-    private let player = AVAudioPlayerNode()
-    private let thinkingPlayer = AVAudioPlayerNode()
+    private var engine: AVAudioEngine
+    private var attachedEngine: AVAudioEngine?
+    private var player = AVAudioPlayerNode()
+    private var thinkingPlayer = AVAudioPlayerNode()
     private let format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)
     private var current: (id: UUID, continuation: CheckedContinuation<Void, Never>)?
     private var timeout: Task<Void, Never>?
     private lazy var thinkingBuffer = format.flatMap(Self.makeThinkingBuffer)
     private var fadeOut: Task<Void, Never>?
 
-    init(engine: AVAudioEngine) {
+    init(engine: AVAudioEngine, attachOnInit: Bool = true) {
         self.engine = engine
-        if let format {
-            engine.attach(player)
-            engine.connect(player, to: engine.mainMixerNode, format: format)
-            engine.attach(thinkingPlayer)
-            engine.connect(thinkingPlayer, to: engine.mainMixerNode, format: format)
+        if attachOnInit {
+            attachNodes(to: engine)
         }
+    }
+
+    func reattach(to newEngine: AVAudioEngine) {
+        stopImmediately()
+        if let prev = attachedEngine {
+            prev.detach(player)
+            prev.detach(thinkingPlayer)
+            attachedEngine = nil
+        }
+        engine = newEngine
+        player = AVAudioPlayerNode()
+        thinkingPlayer = AVAudioPlayerNode()
+        attachNodes(to: newEngine)
+    }
+
+    private func attachNodes(to targetEngine: AVAudioEngine) {
+        guard let format else { return }
+        targetEngine.attach(player)
+        targetEngine.connect(player, to: targetEngine.mainMixerNode, format: format)
+        targetEngine.attach(thinkingPlayer)
+        targetEngine.connect(thinkingPlayer, to: targetEngine.mainMixerNode, format: format)
+        attachedEngine = targetEngine
     }
 
     func play(_ cue: SessionTone) async {
@@ -50,7 +70,7 @@ final class CuePlayer: CuePlaying {
     }
 
     func startThinking() {
-        guard engine.isRunning, let thinkingBuffer else { return }
+        guard attachedEngine === engine, engine.isRunning, let thinkingBuffer else { return }
         fadeOut?.cancel()
         fadeOut = nil
         thinkingPlayer.stop()
@@ -83,6 +103,17 @@ final class CuePlayer: CuePlaying {
                 self.fadeOut = nil
             }
         }
+        cancelCurrentCue()
+    }
+
+    func stopImmediately() {
+        fadeOut?.cancel()
+        fadeOut = nil
+        thinkingPlayer.stop()
+        cancelCurrentCue()
+    }
+
+    private func cancelCurrentCue() {
         guard let current else { return }
         self.current = nil
         timeout?.cancel()
